@@ -1,0 +1,31 @@
+# One command on any OS:  docker compose up --build   then open http://localhost:8000/docs
+services:
+  db:
+    image: postgres:17.12-alpine
+    environment:
+      POSTGRES_USER: orders
+      POSTGRES_PASSWORD: orders   # local only
+      POSTGRES_DB: orders
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U orders -d orders"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  api:
+    build: ./backend
+    env_file:
+      - path: ./backend/.env   # optional: holds ANTHROPIC_API_KEY
+        required: false
+    environment:
+      DATABASE_URL: postgresql+psycopg://orders:orders@db:5432/orders
+    ports:
+      - "${API_PORT:-8000}:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  pgdata:

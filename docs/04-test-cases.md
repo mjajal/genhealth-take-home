@@ -32,7 +32,7 @@ U27–U30, A36–A38 and M13 added.
 | U13 | R6 | `conflicts=["patient_dob"]` | DOB null, `conflicting_values` |
 | U14 | R4, R6 | `provider_role="referring"`; separately `"unknown"` | provider name null, `not_ordering_provider` |
 | U27 | R4, R6 | `provider_role="ordering"`, `npi_role="referring"` (valid NPI, good quote); separately `npi_role="unknown"` | provider name saved; NPI null, `not_ordering_provider`, value as read kept in `extraction` |
-| U28 | R6, A11 | `is_order=False` with a legible, well-supported name and DOB | all five null, `not_an_order`; `extraction` still holds what was read |
+| U28 | R6, A11 | `is_order=False` with a legible, well-supported name and DOB | all five null, `not_an_order`; `extraction` holds only `is_order=false`, no names or dates |
 | U29 | R6, A11 | the same fields with `is_order=True` | name and DOB saved |
 | U30 | A2 | `compute_issues`: manual DOB `1900-12-05`; manual value over a `medium_confidence` extraction | `implausible_age` present; `medium_confidence` gone |
 | U15 | R5, A2 | NPI `9182734556`, good quote | null, `invalid_npi`, `value_as_read="9182734556"` |
@@ -78,6 +78,7 @@ U27–U30, A36–A38 and M13 added.
 | A13 | R1, A2 | upload with the sample fax's extraction (A21), then `PATCH` NPI to `1234567893`, then `GET` | NPI saved with origin `manual`, its issue gone; `extraction.provider_npi` still shows `9182734556`, its quote, page 1 and outcome `invalid_npi`; the DOB `implausible_age` warning is still there, so status stays `needs_review` |
 | A36 | R1 | `PATCH {"provider_npi": null}` on a `ready` order; body omits the other fields | NPI emptied with a `missing` issue, status `needs_review`; other fields unchanged |
 | A37 | A2 | `PATCH` the DOB to the same `1900-12-05` | 200; `implausible_age` still present; status `needs_review` |
+| A39 | A10 | upload with DOB `04/05/1980` and `date_order="unknown"`; `PATCH` the last name; fresh `GET`; then `PATCH` the DOB to `1980-04-05`; `GET` | after the first PATCH `assumed_month_first` is still there (recomputed from stored `date_order`); after the DOB PATCH it is gone |
 | A14 | R1, R5 | `PATCH` NPI to `9182734556` | 422; order unchanged |
 | A15 | R1 | `PATCH` with `status` or `owner_id` in body | ignored or 422; status and owner unchanged |
 | A16 | R1 | `DELETE /orders/{id}` then `GET` | 204, then 404 |
@@ -115,7 +116,7 @@ U27–U30, A36–A38 and M13 added.
 | M2 | R3, R6 | same script with the second synthetic fax (different layout, one field missing), on the final deployment | missing field null with `not_found`, nothing invented. (Last item on the cut list) |
 | M13 | R9 | on the first deploy: `/health` on the public URL; once auth is deployed: register and log in there | 200 with the database check passing; then a real Postgres write and read, well before the final window |
 | M3 | R6 | read each returned quote against the fax | every quote is really on that page |
-| M4 | R9, R16 | time the sample upload on the live URL | well under Render's request timeout; recorded in the README |
+| M4 | R9, R16 | time the whole sample upload on the live URL (client side, end to end) | well under Render's request timeout; recorded in the README |
 | M5 | R9 | `GET <public URL>/health` and `/docs` from a browser not signed in to anything | 200 |
 | M6 | R10 | repo check | API is Python; no frontend, or JS/TS only |
 | M7 | R12, R13 | `agent-sessions/` and the thing actually delivered (repo link or zip) | this session and each Codex session exported; `git grep -n "sk-ant"` and a read-through find no secrets; the delivered repo or zip contains `agent-sessions/` and the full commit history |
@@ -147,7 +148,7 @@ U27–U30, A36–A38 and M13 added.
 | R16 | M1, M4, M12 |
 | R17 | U23–U25, A28–A30 |
 | R18 | A23–A27, A38 |
-| A2, A10, A11 | U12, U15, U16, U20, U28–U31, A13, A21, A22, A37 |
+| A2, A10, A11 | U12, U15, U16, U20, U28–U31, A13, A21, A22, A37, A39 |
 
 Every requirement has at least one test. R3, R4 and R9 depend on the real model and the live service, so
 their proof is M1 (automated tests can only show the request shape and our own rules).

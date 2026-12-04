@@ -31,9 +31,11 @@ No frontend (R10 makes it optional). No queue: extraction is synchronous inside 
 | `upload_attempt` | `id`, `user_id`, `created_at` (one row per model call; used only for quotas, R15) |
 
 - `extraction`: what the model read, per field `{value_as_read, quote, page, confidence, outcome}`, where
-  `outcome` is `accepted` or the rejection code. Written once at upload and never changed, so the original
-  observation (including a rejected value's quote and page) stays inspectable after corrections. Null for
-  hand-made orders.
+  `outcome` is `accepted` or the rejection code, plus the document-level answers `is_order`, `date_order`,
+  `provider_role`, `npi_role` (so warnings such as `assumed_month_first` can be recomputed later from stored
+  data). Written once at upload and never changed, so the original observation (including a rejected value's
+  quote and page) stays inspectable after corrections. Null for hand-made orders. For a non-order
+  (`is_order` false) the per-field observations are discarded: only `is_order` is kept.
 - `field_origins`: per field `extracted`, `manual` or null (empty).
 - `issues`: the active problems, a list of `{field, code, message}`, **recomputed on every write** by one
   function from the current values, the origins and `extraction`. An empty field carries its rejection code
@@ -88,8 +90,10 @@ Steps 1–4 all run before the model is called (R18).
 
 - **Call:** `client.messages.parse(model=CLAUDE_MODEL, max_tokens=16000, system=PROMPT, messages=[document block
   (base64 PDF) + short text], output_format=Extraction)`. Whole PDF in one call, inline (not the Files API).
-  Client timeout `LLM_TIMEOUT_S` (60 s; confirmed after timing the sample in the spike) and `max_retries=0`,
-  so one upload is one model call and the whole request has one deadline. Model `claude-sonnet-5-5` from env. Load the `claude-api` skill first.
+  Model-call timeout `LLM_TIMEOUT_S` (60 s; confirmed after timing the sample in the spike) and
+  `max_retries=0`, so one upload is one model call. This bounds the model call only, not the whole request
+  (upload parsing, PDF checks and the database write come on top). There is no hard end-to-end deadline; the
+  upload logs its total elapsed time, and the acceptance check records it on the live URL. Model `claude-sonnet-5-5` from env. Load the `claude-api` skill first.
 - **Schema** (no PHI in it; 11 nullable unions, limit 16):
   `F = {value: str|None, quote: str|None, page: int, confidence: high|medium|low}`;
   `Extraction = {is_order: bool, patient_first_name: F, patient_last_name: F, patient_dob: F (value as
@@ -108,7 +112,7 @@ Steps 1–4 all run before the model is called (R18).
   number over 12 that settles it, otherwise `unknown`; no reasoning text.
 - **`accept()` rules, per field, in order** (first hit wins; the field becomes null and a note is added, with
   the value as read):
-  0. `is_order` false → all five `not_an_order` (what was read stays in `extraction`) ·
+  0. `is_order` false → all five `not_an_order`, and what was read is discarded (not stored anywhere) ·
   1. value null → `not_found` · 2. confidence low → `low_confidence` · 3. quote empty or page outside
   1..page_count → `no_source` · 4. value not found in its quote (compared lower-cased, letters and digits
   only; for DOB the date in the quote, read month-first, must equal the value) → `source_mismatch` ·
@@ -206,7 +210,7 @@ Never cut: R1–R9, R12, R16–R18, the live deploy and its acceptance check.
 - The source quote is written by the model; the check that the value appears in its own quote catches
   inconsistency, not a quote the model invented. Production: OCR text layer to verify quotes against.
 - DOB quotes are parsed in numeric, ISO and "Month D, YYYY" forms only; anything else goes to review.
-- Daily quotas, not a real spend budget. The check counts rows and then inserts one, which is not atomic:
-  simultaneous uploads can overshoot a cap by the number in flight. Production: an atomic counter.
+- Daily quotas are best-effort, not a real spend budget. The check counts rows and then inserts one, which is
+  not atomic: simultaneous uploads can overshoot a cap by the number in flight. Production: an atomic counter.
 - The order check, the provider role and the NPI's link to the provider are the model's own statements; the
   code only enforces them. The live acceptance check is what tests them. No NPPES registry lookup. No migrations. No token refresh or revocation.

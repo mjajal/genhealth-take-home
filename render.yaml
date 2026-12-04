@@ -1,0 +1,29 @@
+# Render Blueprint: New -> Blueprint -> pick this repo. Then paste ANTHROPIC_API_KEY when asked.
+services:
+  - type: web
+    name: genhealth-orders-api
+    runtime: docker
+    plan: free            # switch to starter in the dashboard to avoid the free tier's cold start
+    region: ohio
+    dockerContext: ./backend
+    dockerfilePath: ./backend/Dockerfile
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: genhealth-orders-db
+          property: connectionString
+      - key: JWT_SECRET
+        generateValue: true
+      - key: ANTHROPIC_API_KEY
+        sync: false        # entered in the dashboard, never in the repo
+      - key: CLAUDE_MODEL
+        value: claude-sonnet-5-5
+
+databases:
+  - name: genhealth-orders-db
+    plan: free
+    region: ohio
+    databaseName: orders
+    user: orders
