@@ -2,10 +2,12 @@
 
 import logging
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Annotated
 
 from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
 from sqlmodel import Session, text
 
 from app import auth, config, orders
@@ -68,3 +70,15 @@ def health(session: SessionDep):
         log.exception("health: database check failed")
         return JSONResponse(status_code=503, content={"ok": False, "database": "down"})
     return {"ok": True, "database": "up", "version": config.VERSION}
+
+
+def mount_frontend(application: FastAPI, directory: Path) -> bool:
+    """Serve the built frontend at / when it exists (it does in the Docker image). Mounted last, so every API
+    route above, /docs and /health keep their behaviour. Without the folder (tests, native run) nothing changes."""
+    if not (directory / "index.html").is_file():
+        return False
+    application.mount("/", StaticFiles(directory=directory, html=True), name="frontend")
+    return True
+
+
+mount_frontend(app, Path(__file__).resolve().parent.parent / "static")

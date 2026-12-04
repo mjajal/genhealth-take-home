@@ -5,7 +5,7 @@ services:
     runtime: docker
     plan: free            # switch to starter in the dashboard to avoid the free tier's cold start
     region: ohio
-    dockerContext: ./backend
+    dockerContext: .
     dockerfilePath: ./backend/Dockerfile
     healthCheckPath: /health
     autoDeploy: true

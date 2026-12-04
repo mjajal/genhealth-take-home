@@ -129,3 +129,13 @@ defect and one submission item open). Triage at 2:41 PM.
 |---|---|---|---|---|
 | 1 | `DOB: 03/15/1980 (guarantor)` became the patient's DOB; with `(patient)` and `(guarantor)` dates both present, the patient's DOB was cleared | Accept | Real bug: a parenthetical after a date was only read when it named a date type, so "(guarantor)" was ignored | `dob_in_quote`: whose date it is comes from the label in front **and** the qualifier right after it. 7 tests (guarantor only, both orders, the guarantor date itself, and three controls); the 3 bug cases fail on the previous code and pass now |
 | 2 | README names `agent-sessions/`, which is not in the repo yet (R12) | Accept | It is the remaining submission step | Session export is next; the README location will be checked against the delivered package |
+
+## Frontend (06-frontend.md), built at 2:49 PM
+
+Not separately reviewed by Codex (06-frontend.md Q3: reviewed with the code at Gate D). Checks run:
+FT1 (`npm test`, 3 tests), FT2 (`npm run build` clean), FT3 (3 pytest tests: API routes, /docs, /health and
+auth unchanged with the app mounted; nothing mounted without it), Docker image built and run locally (UI at /,
+API unchanged, sample fax acceptance 0 failures), browser FM1–FM6 against the local container (wrong password,
+register, review screen with evidence, invalid then valid NPI edit, fake PDF → "Upload a PDF file" with no
+retry, delete, sign out; no patient data in localStorage, URL or console). Cut: the second-account check of FM5
+in the browser (covered by API tests A17/A18).

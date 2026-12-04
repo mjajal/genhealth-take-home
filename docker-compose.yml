@@ -15,7 +15,9 @@ services:
       retries: 10
 
   api:
-    build: ./backend
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
     env_file:
       - path: ./backend/.env   # optional: holds ANTHROPIC_API_KEY
         required: false

@@ -1,9 +1,21 @@
+# Build context: the repo root (render.yaml and docker-compose.yml both use it).
+
+# Stage 1: build the frontend (static files only; Node is not in the final image).
+FROM node:26.14.0-alpine AS web
+WORKDIR /web
+COPY frontend/package.json frontend/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY frontend/ ./
+RUN npm run build
+
+# Stage 2: the API, which also serves the built frontend at /.
 FROM python:3.11.18-slim
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PORT=8000
 WORKDIR /app
-COPY requirements.txt .
+COPY backend/requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
-COPY app ./app
+COPY backend/app ./app
+COPY --from=web /web/dist ./static
 # Non-root user; it owns /app so the local SQLite file can be created.
 RUN useradd --uid 10001 --no-create-home appuser && chown -R 10001 /app
 USER 10001

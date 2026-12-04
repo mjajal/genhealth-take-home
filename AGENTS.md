@@ -14,7 +14,11 @@ Read first: `docs/02-requirements.md` (the contract), `docs/03-plan.md` (design)
 | lint | `.venv/bin/python -m ruff check .` | `.venv\Scripts\python -m ruff check .` |
 | run API | `.venv/bin/python -m uvicorn app.main:app --reload` | `.venv\Scripts\python -m uvicorn app.main:app --reload` |
 
-Everything (API + Postgres), from the repo root: `docker compose up --build`, then http://localhost:8000/docs.
+Everything (API + Postgres + built frontend), from the repo root: `docker compose up --build`, then
+http://localhost:8000 (app) and http://localhost:8000/docs (API).
+
+Frontend (in `frontend/`): `npm ci`, `npm run dev` (proxies to `API_URL`, default `http://127.0.0.1:8000`),
+`npm test`, `npm run build`. The Docker build context is the repo root (`backend/Dockerfile` builds both).
 
 ## Rules
 

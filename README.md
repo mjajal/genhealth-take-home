@@ -5,14 +5,18 @@ first name, last name and date of birth, and the ordering provider's name and NP
 document supports it and it passes checks; anything else is left empty and flagged for a person to review.
 Each user sees only their own orders.
 
-**Live:** https://genhealth-orders-api.onrender.com · interactive docs at
+**Live:** https://genhealth-orders-api.onrender.com (a small web app) · API docs at
 [/docs](https://genhealth-orders-api.onrender.com/docs) · [/health](https://genhealth-orders-api.onrender.com/health)
 
 Built for the GenHealth Full Stack AI Engineer take-home (`instructions/`), in one 3-hour sitting.
 
-## Try the live API in a minute
+## Try it in a minute
 
-**In the browser:** open [/docs](https://genhealth-orders-api.onrender.com/docs) → `POST /auth/register` with an
+**Web app:** open https://genhealth-orders-api.onrender.com → **New here? Register** → **Upload order PDF**
+(try `instructions/DME Patient Demo Document CPAP.fax.pdf`). The review screen shows each field with the quote
+and page it came from, what was flagged and why, and lets you correct a field; the server re-checks it.
+
+**Swagger:** open [/docs](https://genhealth-orders-api.onrender.com/docs) → `POST /auth/register` with an
 email and a password (8+ characters) → click **Authorize** and enter the same email (as username) and password →
 `POST /orders/upload` with a PDF → `GET /orders`.
 
@@ -155,6 +159,21 @@ Results on the live URL: [docs/acceptance-results.md](docs/acceptance-results.md
 
 Settings are environment variables; see [backend/.env.example](backend/.env.example).
 
+## Frontend
+
+A small React + TypeScript app (`frontend/`, Vite, no UI or state libraries). It uses only the API above.
+FastAPI serves the built files at `/` from the same image and URL, so there is no CORS and no second deploy; the
+mount is added after every API route and only when the built files exist, so tests and a backend-only run are
+unchanged. The token is kept in `sessionStorage`; nothing about patients is stored in the browser or logged.
+
+```bash
+cd frontend
+npm ci
+npm run dev        # http://localhost:5173, proxies /auth and /orders to API_URL (default http://127.0.0.1:8000)
+npm test           # Node's built-in test runner
+npm run build
+```
+
 ## Design
 
 - **FastAPI + SQLModel**, one Docker image (slim Python, non-root user, health check). Postgres on Render,
@@ -165,7 +184,7 @@ Settings are environment variables; see [backend/.env.example](backend/.env.exam
   Files API is not used).
 - **Deployment:** [render.yaml](render.yaml) describes the web service and database; a push to `main` deploys.
   Secrets are Render environment variables. CI runs lint, tests and the Docker build.
-- Layout: `backend/app/` (`main`, `auth`, `orders`, `extractor`, `validation`, `models`, `db`, `config`),
+- Layout: `frontend/src/` (web app), `backend/app/` (`main`, `auth`, `orders`, `extractor`, `validation`, `models`, `db`, `config`),
   `backend/tests/`, `backend/scripts/`, `backend/samples/`, `docs/`.
 
 ## Trade-offs and known limits
@@ -184,7 +203,9 @@ Settings are environment variables; see [backend/.env.example](backend/.env.exam
 - **Dates are read month-first** (US documents). Day-first documents are sent to review, not converted.
 - **Names are stored as printed** (`DELGADO`, not `Delgado`). No normalization.
 - **No refusal fallback model.** If the model declines a document the upload answers `422`.
-- **Not built:** frontend, token refresh or revocation, password reset, rate limits on register and login,
+- **Frontend scope:** no deep links or paging past 50 orders; the token sits in `sessionStorage` (production:
+  an httpOnly cookie).
+- **Not built:** token refresh or revocation, password reset, rate limits on register and login,
   database migrations (tables are created at startup), NPPES registry lookup of the NPI.
 
 ## What production would need

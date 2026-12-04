@@ -116,7 +116,7 @@ a "not found" note, and nothing is invented. Read each quote against the fax: th
   service sleeps after 15 min idle and takes ~1 min to wake; free Postgres expires 30 days after creation
   (sources in `01-research.md` §5). Recommended: deploy on free first to prove the pipeline, then switch the web
   service to Starter before submitting so reviewers never hit a cold start. Maulik to confirm.
-- Q2 Frontend: default is API + Swagger only; a tiny React page only if time is left at ~3:15. Not yet confirmed.
+- Q2 Frontend: **decided** (Maulik, ~2:20 PM): a small React + TypeScript app at the same URL; plan and checks in `06-frontend.md`.
 - Q3 Reviewer access: make the repo public at submit, or send a zip with `.git`? Decide at stage 8.
 - Q4 Session export: default is this Claude Code session plus any Codex review sessions, exported to
   `agent-sessions/` at stage 8. Not yet confirmed.
