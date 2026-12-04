@@ -20,7 +20,8 @@ and that no token gets 401, then compares with the expected JSON in `backend/sam
 Also checked on the live URL: `/health` → `{"ok":true,"database":"up"}` (proves the Postgres connection),
 `/docs` → 200, `GET /orders` without a token → 401.
 
-Covers manual checks M1, M2, M4, M5, M13 in `04-test-cases.md`. M3 (quotes against the fax): every quote
-returned for both faxes appears on the stated page (checked by reading the faxes).
+Covers manual checks M1, M2, M4, M5, M13 in `04-test-cases.md`. M3 (quotes against the fax): checked for the sample
+fax (quotes from the local spike run, all on page 1 as stated). Not checked for the second fax: the script does
+not print quotes.
 
 Same checks passed locally first (5.6 s and 5.5 s). Automated suite: 115 tests pass, ruff clean.
