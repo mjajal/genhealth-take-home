@@ -377,3 +377,59 @@ def test_month_first_warning_uses_the_birth_date_not_the_first_date():
 def test_credential_punctuation_varies(value, quote):
     values, _, _ = run(good(provider_name=reading(value, quote)))
     assert values["provider_name"] == value
+
+
+# ---- Codex provider/DOB verification (docs/05-provider-dob-verification-feedback.md) ---------------------------
+
+@pytest.mark.parametrize("quote", ["Helen Okafor MD (ordering); Alan Grant MD (referring)",
+                                   "Alan Grant MD (referring); Helen Okafor MD (ordering)",
+                                   "Helen Okafor MD (ordering), Alan Grant MD (referring)"])
+@pytest.mark.parametrize("value,ok", [("Helen Okafor MD", True), ("Alan Grant MD", False)])
+def test_role_label_after_the_name(quote, value, ok):
+    values, record, issues = run(good(provider_name=reading(value, quote), provider_label=None))
+    assert values["provider_name"] == (value if ok else None)
+    if not ok:
+        assert record["fields"]["provider_name"]["outcome"] == "not_ordering_provider"
+        assert status_for(values, issues) == "needs_review"
+
+
+@pytest.mark.parametrize("quote", ["03/15/1980 (DOB); 06/19/2024 (visit date)",
+                                   "06/19/2024 (visit date); 03/15/1980 (DOB)",
+                                   "03/15/1980 (DOB), 06/19/2024 (visit date)"])
+@pytest.mark.parametrize("dob,ok", [("1980-03-15", True), ("2024-06-19", False)])
+def test_date_label_after_the_date(quote, dob, ok):
+    values, record, issues = run(good(patient_dob=reading(dob, quote)))
+    assert values["patient_dob"] == (date(1980, 3, 15) if ok else None)
+    if not ok:
+        assert record["fields"]["patient_dob"]["outcome"] == "source_mismatch"
+        assert status_for(values, issues) == "needs_review"
+
+
+@pytest.mark.parametrize("quote", ["DOB: unknown; Received: 06/19/2024", "Date of Birth: ____  Received: 06/19/2024",
+                                   "Received: 06/19/2024; DOB: unknown"])
+def test_explicitly_missing_dob_is_not_filled_from_another_date(quote):
+    values, record, issues = run(good(patient_dob=reading("2024-06-19", quote)))
+    assert values["patient_dob"] is None
+    assert record["fields"]["patient_dob"]["outcome"] == "source_mismatch"
+    assert status_for(values, issues) == "needs_review"
+
+
+@pytest.mark.parametrize("quote", ["Birth Date: 03/15/1980", "Date of Birth: 03/15/1980", "Date of Birth:   03/15/1980"])
+def test_birth_date_label_variants(quote):
+    values, _, _ = run(good(patient_dob=reading("1980-03-15", quote)))
+    assert values["patient_dob"] == date(1980, 3, 15)
+
+
+@pytest.mark.parametrize("quote", ["Ordering and referring physician: Helen Okafor MD",
+                                   "Referring and ordering physician: Helen Okafor MD",
+                                   "Ordering/referring physician: Helen Okafor MD"])
+def test_one_clinician_with_both_roles(quote):
+    values, _, _ = run(good(provider_name=reading("Helen Okafor MD", quote)))
+    assert values["provider_name"] == "Helen Okafor MD"
+
+
+def test_two_named_roles_in_one_entry_go_to_review():
+    quote = "Referring physician Alan Grant MD Ordering physician Helen Okafor MD"
+    for value in ("Alan Grant MD", "Helen Okafor MD"):
+        values, _, _ = run(good(provider_name=reading(value, quote)))
+        assert values["provider_name"] is None

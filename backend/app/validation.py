@@ -5,6 +5,7 @@ Pure functions, no I/O, so every rule is unit-tested without the model. Rules: d
 
 import re
 from datetime import date
+from itertools import pairwise
 
 from app.extractor import DateOrder, Extraction, FieldReading, Role
 
@@ -84,7 +85,7 @@ DATE_PATTERNS = (  # (kind, regex); ISO first so its parts aren't re-read as a n
 
 def _dates(quote: str) -> list[dict]:
     """Every date printed in the quote, read month-first, with its position.
-    Each: {start, date (or None), problem (check code or None), num ((a, b, year) for numeric dates)}."""
+    Each: {start, end, date (or None), problem (check code or None), num ((a, b, year) for numeric dates)}."""
     found, taken = [], []
     for kind, rx in DATE_PATTERNS:
         for m in rx.finditer(quote):
@@ -108,31 +109,91 @@ def _dates(quote: str) -> list[dict]:
             except ValueError:
                 problem = "source_mismatch"
             taken.append((m.start(), m.end()))
-            found.append({"start": m.start(), "date": d, "problem": problem, "num": num})
+            found.append({"start": m.start(), "end": m.end(), "date": d, "problem": problem, "num": num})
     return sorted(found, key=lambda x: x["start"])
 
 
-def _label_before(quote: str, pos: int, kinds: dict[str, re.Pattern]) -> str | None:
-    """The kind of the closest label that ends before pos ('birth', 'other', 'order', ...), or None."""
+# Labels that say whose name/number or what kind of date it is.
+OTHER_ROLE = re.compile(r"\brefer|\bprimary care\b|\bpcp\b|\breviewed by\b|\bcompleted by\b", re.IGNORECASE)
+ORDER_ROLE = re.compile(r"prescrib|\border|treating", re.IGNORECASE)
+OTHER_DATE = re.compile(r"visit|service|\bsign|onset|admi|discharge|delivery|order date|(?<!birth )\bdate:|\bdos\b"
+                        r"|\bfax|\bsent\b|printed|receiv", re.IGNORECASE)
+BIRTH = re.compile(r"birth|\bdob\b|\bd\.o\.b|\bborn\b", re.IGNORECASE)
+
+# Where one entry of a quote ends: ; | newline, a wide gap, or a comma that starts a new "... physician:" field.
+ENTRY_SEP = re.compile(r"[;|\n]|\s{2,}|,\s*(?=[^,;]*?\b(?:physician|provider|prescriber|doctor|npi)\b\s*:)",
+                       re.IGNORECASE)
+
+
+def _entries(quote: str) -> list[tuple[int, int]]:
+    """(start, end) of each entry ('field') in the quote. A bare label ('Date of Birth:') joins the next entry."""
+    spans, start = [], 0
+    for m in ENTRY_SEP.finditer(quote):
+        spans.append((start, m.start()))
+        start = m.end()
+    spans.append((start, len(quote)))
+    merged: list[tuple[int, int]] = []
+    for s, e in spans:
+        if merged and quote[merged[-1][0]:merged[-1][1]].rstrip().endswith(":"):
+            merged[-1] = (merged[-1][0], e)
+        else:
+            merged.append((s, e))
+    return merged
+
+
+def _entry(quote: str, pos: int) -> tuple[int, int]:
+    return next(((s, e) for s, e in _entries(quote) if s <= pos <= e), (0, len(quote)))
+
+
+def _paren_after(quote: str, end: int) -> str | None:
+    """A label in parentheses right after a value: 'Helen Okafor MD (ordering)', '03/15/1980 (DOB)'."""
+    m = re.match(r"\s*,?\s*\(([^)]{1,40})\)", quote[end:])
+    return m.group(1) if m else None
+
+
+def _role_kind(text: str) -> str | None:
+    """'order', 'other', 'ambiguous' or None. Both role words count as one person's two roles only when they
+    sit together ('Ordering and referring physician'); otherwise the text names two people."""
+    hits = sorted([(m, "order") for m in ORDER_ROLE.finditer(text)] + [(m, "other") for m in OTHER_ROLE.finditer(text)],
+                  key=lambda h: h[0].start())
+    kinds = {k for _, k in hits}
+    if len(kinds) < 2:
+        return next(iter(kinds), None)
+    gaps = (text[a.end():b.start()] for (a, _), (b, _) in pairwise(hits))
+    together = all(re.fullmatch(r"\w*\s*(?:and|or|&|/|,)?\s*", g, re.IGNORECASE) for g in gaps)
+    return "order" if together else "ambiguous"
+
+
+def _date_kind_before(text: str) -> str | None:
+    """Kind of the closest date label in text ('birth' or 'other')."""
     best, best_end = None, -1
-    for kind, rx in kinds.items():
-        for m in rx.finditer(quote):
-            if best_end < m.end() <= pos:
+    for kind, rx in (("birth", BIRTH), ("other", OTHER_DATE)):
+        for m in rx.finditer(text):
+            if m.end() > best_end:
                 best, best_end = kind, m.end()
     return best
 
 
 def dob_in_quote(quote: str) -> tuple[date | None, str | None, tuple | None]:
-    """The birth date in a quote: the date under a birth label, or the only date when nothing is labeled.
-    A quote whose dates are labeled as something else (visit, signature...) or that has two different
-    candidates is not evidence of a birth date. Returns (date, problem, numeric parts)."""
+    """The birth date in a quote. Each date is bound to a label in its own entry: a parenthetical right after
+    it, else the closest label before it in that entry. A birth label whose entry holds no date ('DOB: unknown')
+    means the document says the DOB is missing. No labels anywhere: the only date counts. Anything else
+    (only visit/signature dates, two different candidates) is not evidence of a birth date.
+    Returns (date, problem, numeric parts)."""
     found = _dates(quote)
-    labeled = [(_label_before(quote, d["start"], {"birth": BIRTH, "other": OTHER_DATE}), d) for d in found]
-    birth = [d for k, d in labeled if k == "birth"]
+    for s, e in _entries(quote):
+        if BIRTH.search(quote[s:e]) and not any(s <= d["start"] < e for d in found):
+            return None, "source_mismatch", None  # the DOB field itself is blank or 'unknown'
+    birth, unlabeled, other = [], [], []
+    for d in found:
+        par = _paren_after(quote, d["end"])
+        es, _ = _entry(quote, d["start"])
+        kind = (_date_kind_before(par) if par else None) or _date_kind_before(quote[es:d["start"]])
+        {"birth": birth, "other": other, None: unlabeled}[kind].append(d)
     if birth:
         candidates = birth
-    elif labeled and all(k is None for k, _ in labeled):
-        candidates = [d for _, d in labeled]
+    elif unlabeled and not other and not BIRTH.search(quote) and not OTHER_DATE.search(quote):
+        candidates = unlabeled
     else:
         return None, "source_mismatch", None
     if len({(c["date"], c["problem"]) for c in candidates}) > 1:
@@ -145,59 +206,55 @@ def today() -> date:
     return date.today()  # one place to pin "today" in tests
 
 
-def _spans(s: str) -> list[tuple[str, int]]:
-    """Case-folded Unicode word tokens with their offsets. Punctuation separates tokens, and a run of single
-    letters is one token, so the credential 'D.P.M.' and 'DPM' compare equal."""
+def _spans(s: str) -> list[tuple[str, int, int]]:
+    """Case-folded Unicode word tokens with their offsets (start, end). Punctuation separates tokens, and a run
+    of single letters is one token, so the credential 'D.P.M.' and 'DPM' compare equal."""
     out: list[list] = []
     for m in re.finditer(r"[^\W\d_]+", s):
         t = m.group().casefold()
-        if len(m.group()) == 1 and out and out[-1][2]:
+        if len(m.group()) == 1 and out and out[-1][3]:
             out[-1][0] += t
+            out[-1][2] = m.end()
         else:
-            out.append([t, m.start(), len(m.group()) == 1])
-    return [(t, start) for t, start, _ in out]
+            out.append([t, m.start(), m.end(), len(m.group()) == 1])
+    return [(t, a, b) for t, a, b, _ in out]
 
 
 def _tokens(s: str) -> list[str]:
-    return [t for t, _ in _spans(s)]
+    return [t for t, _, _ in _spans(s)]
 
 
-def _name_positions(value: str, quote: str) -> list[int]:
-    """Where the whole name appears in the quote as one unbroken run of words, in order.
+def _name_positions(value: str, quote: str) -> list[tuple[int, int]]:
+    """(start, end) of each place the whole name appears as one unbroken run of words, in order.
     'Ann' is not in 'Joanne', and 'Helen Grant' is not in 'Alan Grant ...; Helen Okafor'."""
     want, q = _tokens(value), _spans(quote)
     n = len(want)
-    return [q[i][1] for i in range(len(q) - n + 1) if n and [t for t, _ in q[i:i + n]] == want]
+    return [(q[i][1], q[i + n - 1][2]) for i in range(len(q) - n + 1)
+            if n and [t for t, _, _ in q[i:i + n]] == want]
 
 
-def _npi_positions(npi: str, quote: str) -> list[int]:
-    """Where the NPI appears as a complete number (single spaces or dashes inside it are allowed)."""
-    return [m.start() for m in re.finditer(r"\d(?:[ \-]?\d)*", quote) if re.sub(r"\D", "", m.group()) == npi]
+def _npi_positions(npi: str, quote: str) -> list[tuple[int, int]]:
+    """(start, end) where the NPI appears as a complete number (single spaces or dashes inside are allowed)."""
+    return [(m.start(), m.end()) for m in re.finditer(r"\d(?:[ \-]?\d)*", quote)
+            if re.sub(r"\D", "", m.group()) == npi]
 
 
-# Labels that say whose name/number or what kind of date follows.
-OTHER_ROLE = re.compile(r"\brefer|\bprimary care\b|\bpcp\b|\breviewed by\b|\bcompleted by\b", re.IGNORECASE)
-ORDER_ROLE = re.compile(r"prescrib|\border|treating", re.IGNORECASE)
-OTHER_DATE = re.compile(r"visit|service|\bsign|onset|admi|discharge|delivery|order date|\bdate:|\bdos\b|\bfax|\bsent\b|printed",
-                        re.IGNORECASE)
-BIRTH = re.compile(r"birth|\bdob\b|\bd\.o\.b|\bborn\b", re.IGNORECASE)
-ROLES = {"order": ORDER_ROLE, "other": OTHER_ROLE}
-
-
-def _ordering_role_ok(quote: str, positions: list[int], label: str | None) -> bool:
-    """Each place the value appears must sit under an ordering label. With no label in front of it, the quote
-    decides: another role only, or both roles (so we can't tell which person is which) → not accepted;
-    no role words in the quote → the printed label next to the name decides."""
-    for pos in positions:
-        role = _label_before(quote, pos, ROLES)
-        if role == "other":
+def _ordering_role_ok(quote: str, positions: list[tuple[int, int]], label: str | None) -> bool:
+    """Each place the value appears must be tied to the ordering role within its own entry: by a parenthetical
+    right after it, else by the role words in its entry. No role words in its entry: if other entries name roles
+    we can't tell who is who (review); if the quote names no roles, the printed label next to the name decides."""
+    for start, end in positions:
+        par = _paren_after(quote, end)
+        kind = _role_kind(par) if par else None
+        if kind is None:
+            es, ee = _entry(quote, start)
+            kind = _role_kind(quote[es:ee])
+        if kind is None and _role_kind(quote) is not None:
             return False
-        if role is None:
-            has_order, has_other = bool(ORDER_ROLE.search(quote)), bool(OTHER_ROLE.search(quote))
-            if has_other:
-                return False  # other role only, or an association we can't resolve
-            if not has_order and label and OTHER_ROLE.search(label) and not ORDER_ROLE.search(label):
-                return False
+        if kind is None and label and _role_kind(label) in ("other", "ambiguous"):
+            return False
+        if kind in ("other", "ambiguous"):
+            return False
     return True
 
 

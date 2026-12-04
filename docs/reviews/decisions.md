@@ -90,3 +90,18 @@ findings remain). Triage at 2:19 PM.
 | 3 | "Arjun Raj D.P.M." did not support "Arjun Raj DPM" | Accept | Correct | A run of single letters is one word, so `D.P.M.` and `DPM` compare equal; whole-name boundaries are kept. Tests with both spellings in both directions |
 
 All three real faxes still pass locally against the real model after these changes (same expected files).
+
+## Provider and DOB verification
+
+Review: `docs/05-provider-dob-verification-feedback.md` (Codex: the two recheck examples are fixed live;
+three related cases remain). Triage at 2:27 PM.
+
+| # | Finding | Decision | Reason | Fixed in |
+|---|---|---|---|---|
+| 1 | A label written after its value ("Helen Okafor MD (ordering); Alan Grant MD (referring)", "03/15/1980 (DOB); 06/19/2024 (visit date)") was ignored, and the label before carried across the `;` into the next entry: the wrong doctor and the visit date became `ready` | Accept | Real bug | `validation.py`: a quote is split into entries (`;`, `|`, newline, wide gaps, or a comma that starts a new "... physician:" field). A value is bound by a parenthetical right after it, else by the labels in its own entry. Tests: both examples, both values, both entry orders, and comma-joined entries |
+| 2 | "DOB: unknown; Received: 06/19/2024" saved June 19 as the DOB | Accept | Real bug | A birth label whose entry holds no date means the document says the DOB is missing; no other date is used. Tests: "unknown", a blank line, both orders |
+| 3 | "Birth Date: 03/15/1980" and "Ordering and referring physician: Helen Okafor MD" were sent to review | Accept | Correct | "date:" after "birth" is no longer an other-date label; role words that sit together ("ordering and referring", "ordering/referring") are one person's two roles. Two roles naming two people in one entry still go to review. Tests for each |
+
+All three real faxes still pass locally against the real model after these changes.
+Known limit, written down: entries are split on punctuation and spacing; a quote that runs two people's
+fields together with no separator and no parenthetical goes to review rather than being guessed.
