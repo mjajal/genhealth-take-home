@@ -167,3 +167,12 @@ Triage at 3:05 PM.
 | 3 | At 390 px the six-column table widens the whole page | Accept | Correct | Table in a focusable, labelled scroll region. Browser check at 390 px: page width 390, the table scrolls inside |
 
 No frontend unit test was added for 1 and 2 (the frontend tests cover `api.ts` only); they were checked in the browser.
+
+## Frontend recheck
+
+Review: `docs/08-frontend-recheck-feedback.md` (Codex on live `167b2c2`: the three earlier findings pass; one
+form issue). Triage at 3:14 PM.
+
+| # | Finding | Decision | Reason | Fixed in |
+|---|---|---|---|---|
+| 1 | "Confirm as read" with unsaved edits sent the old saved value, then replaced the form from the response: the old DOB was approved and the edits were lost | Accept | Real bug | The button is disabled while the form differs from the saved order, with "Save or discard your changes first."; a "Discard changes" button restores the saved values. Browser check (stubbed API): editing the flagged field, and editing another field, each disable the button, send no PATCH and keep the edit; a clean form still sends the one-field PATCH |

@@ -282,6 +282,9 @@ function OrderDetail({ id, onBack, onOpen }: { id: string; onBack: () => void; o
   }
 
   const reads = order?.extraction?.fields ?? {}
+  // Unsaved edits anywhere in the form. "Confirm as read" confirms the saved value, so it is off while the
+  // form differs from the saved order: otherwise it would approve the old value and throw the edits away.
+  const dirty = order !== null && FIELDS.some((f) => form[f].trim() !== toForm(order)[f])
   return (
     <form className="card" onSubmit={save}>
       <div className="row spread">
@@ -314,8 +317,11 @@ function OrderDetail({ id, onBack, onOpen }: { id: string; onBack: () => void; o
               {error?.field === f && <p className="error" role="alert">{error.text}</p>}
               {issues.map((x) => <p className="issue" key={x.code}>! {x.message}</p>)}
               {order?.[f] != null && issues.some((x) => CONFIRMABLE.has(x.code)) && (
-                <button type="button" className="secondary" disabled={busy} style={{ marginTop: '0.4rem' }}
-                  onClick={() => void confirmField(f)}>Confirm as read</button>
+                <div className="row" style={{ marginTop: '0.4rem' }}>
+                  <button type="button" className="secondary" disabled={busy || dirty} aria-describedby={dirty ? `${f}-dirty` : undefined}
+                    onClick={() => void confirmField(f)}>Confirm as read</button>
+                  {dirty && <span id={`${f}-dirty`} className="muted">Save or discard your changes first.</span>}
+                </div>
               )}
               {read && (read.quote || read.value_as_read) && (
                 <p className="evidence">
@@ -332,7 +338,12 @@ function OrderDetail({ id, onBack, onOpen }: { id: string; onBack: () => void; o
       {error && !error.field && <p className="error" role="alert">{error.text}</p>}
       {saved && <p role="status" className="muted">Saved. Status and issues are re-checked by the server.</p>}
       <div className="row spread" style={{ marginTop: '1rem' }}>
-        <button type="submit" disabled={busy}>{isNew ? 'Create order →' : 'Save changes →'}</button>
+        <div className="row">
+          <button type="submit" disabled={busy}>{isNew ? 'Create order →' : 'Save changes →'}</button>
+          {dirty && order && (
+            <button type="button" className="secondary" onClick={() => { setForm(toForm(order)); setError(null) }}>Discard changes</button>
+          )}
+        </div>
         {!isNew && <button type="button" className="danger" onClick={() => void remove()}>Delete</button>}
       </div>
     </form>
