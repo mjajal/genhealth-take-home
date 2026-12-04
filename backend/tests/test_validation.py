@@ -478,3 +478,26 @@ def test_patient_dob_evidence_on_shared_forms(candidate, quote, expected):
 def test_slash_role_field_is_undecided():  # "Ordering/Referring Provider" on a form leaves the role open
     values, _, _ = run(good(provider_name=reading("Helen Okafor MD", "Ordering/referring physician: Helen Okafor MD")))
     assert values["provider_name"] is None
+
+
+# ---- Codex final build review (docs/07-final-build-feedback.md): whose date, from the qualifier after it ------
+
+@pytest.mark.parametrize(("candidate", "quote", "expected"), [
+    pytest.param("1980-03-15", "DOB: 03/15/1980 (guarantor)", None, id="guarantor-qualifier-only"),
+    pytest.param("2000-02-29", "DOB: 02/29/2000 (patient) | DOB: 03/15/1980 (guarantor)",
+                 date(2000, 2, 29), id="patient-and-guarantor-qualifiers"),
+    pytest.param("2000-02-29", "DOB: 03/15/1980 (guarantor) | DOB: 02/29/2000 (patient)",
+                 date(2000, 2, 29), id="guarantor-first-qualifiers"),
+    pytest.param("1980-03-15", "DOB: 02/29/2000 (patient) | DOB: 03/15/1980 (guarantor)",
+                 None, id="guarantor-date-rejected-with-qualifiers"),
+    pytest.param("2000-02-29", "DOB: 02/29/2000 (patient)", date(2000, 2, 29), id="patient-qualifier-control"),
+    pytest.param("2000-02-29", "Patient DOB: 02/29/2000", date(2000, 2, 29), id="prefix-label-control"),
+    pytest.param("2000-02-29", "DOB: 02/29/2000 (insured) | Patient DOB: 02/29/2000",
+                 date(2000, 2, 29), id="same-date-other-person-still-patient-labeled"),
+])
+def test_dob_subject_from_attached_qualifier(candidate, quote, expected):
+    values, record, issues = run(good(patient_dob=reading(candidate, quote)))
+    assert values["patient_dob"] == expected
+    assert status_for(values, issues) == ("needs_review" if expected is None else "ready")
+    if expected is None:
+        assert record["fields"]["patient_dob"]["outcome"] == "source_mismatch"

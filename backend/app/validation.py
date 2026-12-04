@@ -193,10 +193,11 @@ def dob_in_quote(quote: str) -> tuple[date | None, str | None, tuple | None]:
     for d in found:
         par = _paren_after(quote, d["end"])
         es, _ = _entry(quote, d["start"])
-        label = par if par and _date_kind_before(par) else quote[es:d["start"]]
-        kind = _date_kind_before(label)
-        if kind == "birth" and NOT_PATIENT.search(label):
-            kind = "other"  # e.g. "Guarantor DOB": a birth date, but not the patient's
+        before = quote[es:d["start"]]
+        kind = _date_kind_before(par) if par and _date_kind_before(par) else _date_kind_before(before)
+        # Whose date: the label in front ("Guarantor DOB:") or the qualifier after it ("(guarantor)") can say.
+        if kind == "birth" and (NOT_PATIENT.search(before) or (par and NOT_PATIENT.search(par))):
+            kind = "other"  # a birth date, but not the patient's
         {"birth": birth, "other": other, None: unlabeled}[kind].append(d)
     if birth:
         candidates = birth

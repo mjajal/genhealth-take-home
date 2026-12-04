@@ -119,3 +119,13 @@ Review: `docs/05-provider-dob-edge-cases-feedback.md` (Codex added 12 tests to `
 
 All 12 of Codex's new tests pass, and so do the 201 earlier ones (214 total with the slash-role test).
 All three real faxes pass locally against the real model.
+
+## Final build review
+
+Review: `docs/07-final-build-feedback.md` (Codex, on live `7a98b3d`: the five edge cases pass; one DOB
+defect and one submission item open). Triage at 2:41 PM.
+
+| # | Finding | Decision | Reason | Fixed in |
+|---|---|---|---|---|
+| 1 | `DOB: 03/15/1980 (guarantor)` became the patient's DOB; with `(patient)` and `(guarantor)` dates both present, the patient's DOB was cleared | Accept | Real bug: a parenthetical after a date was only read when it named a date type, so "(guarantor)" was ignored | `dob_in_quote`: whose date it is comes from the label in front **and** the qualifier right after it. 7 tests (guarantor only, both orders, the guarantor date itself, and three controls); the 3 bug cases fail on the previous code and pass now |
+| 2 | README names `agent-sessions/`, which is not in the repo yet (R12) | Accept | It is the remaining submission step | Session export is next; the README location will be checked against the delivered package |
