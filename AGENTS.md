@@ -23,6 +23,9 @@ Frontend (in `frontend/`): `npm ci`, `npm run dev` (proxies to `API_URL`, defaul
 ## Rules
 
 - Tests never call Claude: override the `get_extractor` dependency with a fake.
+- The two quota concurrency tests need Postgres: set `TEST_DATABASE_URL` to a disposable database (CI does).
+  Without it they are skipped.
+- Evidence rules live in `backend/app/validation.py` only; every rule there has a test in `tests/test_validation.py`.
 - Never log document text or patient/provider values. Log IDs, status codes, durations.
 - LLM output is validated before it is stored; a value without support goes to review, never guessed.
 - Every order query filters by `owner_id`; another user's order is a 404.

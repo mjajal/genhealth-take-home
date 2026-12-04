@@ -1,5 +1,12 @@
 # 03 Plan
 
+> **Changed after this plan was written** (details in `reviews/decisions.md`): a small React frontend was added
+> and is served by FastAPI at `/` (`06-frontend.md`), so the Docker build context is the repo root and the image
+> has a Node build stage; the daily caps are 20 per user and 100 global and are enforced atomically with a
+> Postgres advisory lock; the evidence rules grew (whole-name and whole-number matches, each value tied to the
+> label in its own part of the quote, guarantor dates, undecided "or" roles); upload is a plain `def` handler;
+> `/health` reports the deployed commit. The sections below are the plan as reviewed at Gate B.
+
 Deadline 4:00 PM ET. Requirements: `02-requirements.md` (R1–R18). Sources for choices: `01-research.md`.
 Started from my own FastAPI + Docker starter (`take-home-demo`): Dockerfile, CI, `.gitattributes`, the
 extractor interface and the fake-extractor test pattern are reused; everything else is new.

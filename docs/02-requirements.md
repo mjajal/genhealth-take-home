@@ -27,7 +27,7 @@ sees an order. It must be live on a public Render URL, and the agent sessions mu
 | R3 | Extraction works on scanned faxes (image-only pages), multi-page and messy documents, including PDFs we have never seen | p1 Task 2: "including scanned faxes and messy, multi-page documents" | Must |
 | R4 | The ordering provider is the one who prescribes/signs the order, not a referring physician named elsewhere | p1 Task 2 "ordering provider" + the sample's two doctors | Must |
 | R5 | Extracted values are checked before saving: names non-empty; DOB a real calendar date, not in the future, stored as ISO `YYYY-MM-DD`; NPI 10 digits, starts with 1 or 2, valid check digit. A value that fails a check is not saved in its field (A2). A DOB that is valid but implausible (age > 120) is kept, with a warning, and the order goes to review | p1 Task 3: "Checks the extracted values before saving them"; p1 Background: "a wrong value means a denied claim or a delayed patient" | Must |
-| R6 | No guessing: a field the document doesn't contain is stored as missing (null), never invented. The same applies when the document is unreadable for that field, gives two different values for it, or the date can't be read with certainty (A10). A value is accepted only with support: a quote from the document that contains the value, and a page number inside the document. A provider name is accepted only when the document gives that person the ordering role (a "referring physician" label is not enough), and an NPI only when the document ties it to the ordering provider. Nothing is saved from a document that contains no order: the Order has five empty fields and a `not_an_order` reason, and the patient details the model read are discarded. Any missing, unsupported or invalid field puts the order in a `needs_review` status with the reasons listed | p1 Task 3: "doesn't guess when a field is missing" | Must |
+| R6 | No guessing: a field the document doesn't contain is stored as missing (null), never invented. The same applies when the document is unreadable for that field, gives two different values for it, or the date can't be read with certainty (A10). A value is accepted only with support: a quote from the document that contains the value, and a page number inside the document. A provider name is accepted only when the document gives that person the ordering role (a "referring physician" label is not enough), and an NPI only when the document ties it to the ordering provider. The date of birth must be the patient's own (not a guarantor's or insured's) and not another kind of date (visit, signature). Each value is tied to the label in its own part of the quote; when that can't be settled it goes to review. Nothing is saved from a document that contains no order: the Order has five empty fields and a `not_an_order` reason, and the patient details the model read are discarded. Any missing, unsupported or invalid field puts the order in a `needs_review` status with the reasons listed | p1 Task 3: "doesn't guess when a field is missing" | Must |
 | R7 | Every order and upload endpoint requires authentication (401 without valid credentials) | p1 Task 4: "Requires authentication" | Must |
 | R8 | A user sees and changes only their own orders; another user's order answers 404 | p1 Task 4: "each user can only see their own orders" | Must |
 | R9 | Deployed on a public Render URL, upload endpoint working there | p1 Task 5; p2 (highlighted): "If there is no public solution, your application will not be considered" | Must |
@@ -36,14 +36,14 @@ sees an order. It must be live on a public Render URL, and the agent sessions mu
 | R12 | Agent session(s) exported and included with the submission | p2: "If they are missing, your application will not be considered" | Must |
 | R13 | Commit as you go; history is readable | p2 | Must |
 | R14 | The repo is easy to change with an AI agent: `AGENTS.md` with commands and rules, tests that run in one command, small clear modules | p1: "Build this the way you would on a team like ours" and the 90-minute pair session "where we make a small change to your project together, using AI" | Should |
-| R15 | The public upload endpoint can't be used to run up the LLM bill: a daily upload quota per user and a daily cap across all users (open registration means one person can make many accounts), both checked before the model is called. Over the limit: 429 and no model call | p1 "production-ready MVP" + p1 Task 5 (public) | Should |
+| R15 | The public upload endpoint can't be used to run up the LLM bill: a daily cap of 20 extractions per user and 100 across all users per UTC day (open registration means one person can make many accounts), reserved atomically before the model is called, so concurrent uploads can't exceed a cap. A call that then fails still counts; uploads rejected before the model don't. Over the limit: 429 and no model call | p1 "production-ready MVP" + p1 Task 5 (public) | Should |
 | R16 | A reviewer can try the live API in about a minute: README gives the public URL and the exact steps (register, get a token, upload a PDF), and the upload answers within Render's request timeout | p1 Task 2: "we will test it with PDFs you have never seen"; p2 "working document upload endpoint" | Must |
 | R17 | A failed extraction is not the same as a missing field. When the model refuses, its reply is cut off, it times out or the API errors, no order is created and the API returns a distinct error that says whether to retry (502 retryable for a timeout, upstream error or cut-off reply; 422 not retryable for a refusal; 503 not retryable when our own API key or model setting is wrong) | p1 Task 3 "doesn't guess" + "production-ready MVP" | Must |
 | R18 | Upload checks run before the model call and before any order is created: not a PDF (type and `%PDF-` signature), over the size or page cap, password-protected or unparseable files are rejected with a 4xx | p1 "production-ready MVP"; p2 "working document upload endpoint" | Must |
 
 ## Deliverables
 
-- Public Render URL (API, with `/docs` for trying it).
+- Public Render URL: the web app at `/`, and the API with `/docs` for trying it.
 - Repo link or zip with `.git` (README, code, tests, `docs/`, exported agent sessions).
 - Email both to mahum@genhealth.ai and mike@genhealth.ai (Maulik sends it).
 
@@ -65,7 +65,7 @@ exported agent sessions (R12).
 - A4 The raw PDF is not stored (less PHI at rest; the framework's temp file for an upload in progress is deleted when the request ends); the order keeps the file name, page count and a SHA-256 hash. For each field we also keep the source snippet and page it came from, so a reviewer can verify it.
 - A5 The data is synthetic but handled as PHI: no document text or patient fields in logs.
 - A6 Database: Render Postgres in production, SQLite locally and in tests, chosen by `DATABASE_URL`.
-- A7 Swagger UI at `/docs` is the reviewer's interface. A frontend is optional (see Q2).
+- A7 The reviewer's interface is the web app at `/` (added later, see Q2 and `06-frontend.md`) and Swagger UI at `/docs`.
 - A8 An Order is: the five fields (each nullable), a status (`needs_review` or `ready`), review notes, source
   document info (A4), owner, created/updated times. The PDF doesn't define it; nothing else is added.
 - A9 An upload creates and saves an Order and returns it (the PDF says "before saving them"). Orders can also be
@@ -112,10 +112,9 @@ a "not found" note, and nothing is invented. Read each quote against the fax: th
 
 ## Open questions (for Maulik)
 
-- Q1 Render instance type (account is on the Hobby workspace plan; Maulik is OK paying if needed). A free web
-  service sleeps after 15 min idle and takes ~1 min to wake; free Postgres expires 30 days after creation
-  (sources in `01-research.md` §5). Recommended: deploy on free first to prove the pipeline, then switch the web
-  service to Starter before submitting so reviewers never hit a cold start. Maulik to confirm.
+- Q1 Render instance type: **decided** (Maulik, ~2:50 PM): `render.yaml` sets the web service to `starter`
+  (no idle sleep); the database stays `free` (expires 30 days after creation, `01-research.md` §5). Whether
+  Render has applied the plan change is checked in its dashboard, not from the repo.
 - Q2 Frontend: **decided** (Maulik, ~2:20 PM): a small React + TypeScript app at the same URL; plan and checks in `06-frontend.md`.
 - Q3 Reviewer access: make the repo public at submit, or send a zip with `.git`? Decide at stage 8.
 - Q4 Session export: default is this Claude Code session plus any Codex review sessions, exported to

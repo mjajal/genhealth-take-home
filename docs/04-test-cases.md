@@ -159,3 +159,14 @@ their proof is M1 (automated tests can only show the request shape and our own r
   from page 1, `ready`, no issues, same values on owner read-back.
 - New automated tests are tagged with these IDs in `test_validation.py` and `test_api.py`; see
   `docs/reviews/decisions.md` "Gate C" for the list.
+
+## Where the suite stands at submission
+
+- Backend: **226 tests** (`pytest -q`; 224 run anywhere, 2 quota concurrency tests need Postgres and run in CI).
+  They cover every ID above plus the regression tests added at each Codex review (evidence matching, label
+  binding, guarantor dates, undecided roles, frontend mount, quota concurrency); `reviews/decisions.md` lists
+  them per review.
+- Frontend: 3 tests of the API client (`npm test`), a clean TypeScript build, and browser checks FM1–FM6 in
+  `06-frontend.md` (results in `reviews/decisions.md`).
+- Live: M1, M2 and M14 with the real model on the public URL, recorded in `acceptance-results.md`.
+- Still open: M7 (agent sessions exported and present in the delivered package).

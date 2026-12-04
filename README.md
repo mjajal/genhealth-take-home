@@ -1,9 +1,9 @@
-# DME order intake API
+# DME order intake
 
-A REST API for a durable medical equipment supplier. Upload a faxed order PDF and it extracts the patient's
-first name, last name and date of birth, and the ordering provider's name and NPI. A value is saved only if the
-document supports it and it passes checks; anything else is left empty and flagged for a person to review.
-Each user sees only their own orders.
+A REST API, with a small web app on top, for a durable medical equipment supplier. Upload a faxed order PDF and
+it extracts the patient's first name, last name and date of birth, and the ordering provider's name and NPI. A
+value is saved only if the document supports it and it passes checks; anything else is left empty and flagged
+for a person to review. Each user sees only their own orders.
 
 **Live:** https://genhealth-orders-api.onrender.com (a small web app) · API docs at
 [/docs](https://genhealth-orders-api.onrender.com/docs) · [/health](https://genhealth-orders-api.onrender.com/health)
@@ -14,7 +14,8 @@ Built for the GenHealth Full Stack AI Engineer take-home (`instructions/`), in o
 
 **Web app:** open https://genhealth-orders-api.onrender.com → **New here? Register** → **Upload order PDF**
 (try `instructions/DME Patient Demo Document CPAP.fax.pdf`). The review screen shows each field with the quote
-and page it came from, what was flagged and why, and lets you correct a field; the server re-checks it.
+and page it came from, what was flagged and why. You can correct a field, or confirm a flagged value as read;
+the server re-checks it and sets the status.
 
 **Swagger:** open [/docs](https://genhealth-orders-api.onrender.com/docs) → `POST /auth/register` with an
 email and a password (8+ characters) → click **Authorize** and enter the same email (as username) and password →
@@ -45,8 +46,9 @@ curl.exe -s -X POST "$base/orders/upload" -H "Authorization: Bearer $token" -F "
 Invoke-RestMethod "$base/orders" -Headers @{Authorization="Bearer $token"}
 ```
 
-An upload takes about 3 to 15 seconds. The service runs on Render; if it has been idle on a free instance, the
-first request can take about a minute while it wakes.
+An upload takes about 3 to 15 seconds. The service runs on Render and `render.yaml` asks for a Starter
+instance, which doesn't sleep. If it is running on a free instance, the first request after 15 idle minutes
+can take about a minute while it wakes.
 
 ### What you get back for the supplied sample fax
 
@@ -92,11 +94,19 @@ valid NPI, status `ready`. Live results: [docs/acceptance-results.md](docs/accep
    confidence, plus whether the document is an order, the role of the named provider, the role the NPI belongs
    to, conflicting fields, and what the document's dates say about day/month order.
 3. **Deterministic rules in plain code** ([validation.py](backend/app/validation.py)) decide field by field. A
-   value is rejected when: it is missing; confidence is low; there is no quote or the page is outside the
-   document; the value is not in its own quote as whole words or a whole number; the document gives two
-   values; the provider or NPI is not tied to the ordering role (a "Referring Physician" quote loses even if
-   the model says "ordering"); the date is quoted from a visit or signature date, has a two-digit year, or the
-   document's dates are day-first; the NPI fails the check digit; the date is not real or is in the future.
+   value is rejected when:
+   - it is missing, confidence is low, there is no quote, or the page is outside the document;
+   - it is not in its own quote as a whole name (an unbroken run of words) or a whole number;
+   - the document gives two different values, or the document is not an order at all;
+   - **provider and NPI:** the value is not tied to the ordering role in its own part of the quote. Each quote
+     is split into entries, and a value takes its label from its own entry or from a note in parentheses right
+     after it. "Referring Physician: ..." loses even if the model says "ordering"; "Ordering or referring" and
+     "Ordering/Referring" leave the role undecided, so they go to review; "Ordering and referring" is one
+     doctor with both roles and is accepted;
+   - **date of birth:** the date is labeled as something else (visit, signature, received), belongs to someone
+     else ("Guarantor DOB", "(insured)"), the DOB field itself says "unknown" or is blank, the year has two
+     digits, the document's dates are day-first, or it is not a real date or is in the future;
+   - **NPI:** it is not 10 digits starting with 1 or 2 with a valid CMS check digit.
 4. **A rejected value is never saved in its field.** The order keeps what was read, its quote, page and the
    reason, and gets status `needs_review`. Three warnings keep the value but still ask for review: age over
    120, medium confidence, and a date such as `04/05/1980` when nothing in the document settles month-first.
@@ -122,16 +132,18 @@ valid NPI, status `ready`. Live results: [docs/acceptance-results.md](docs/accep
 
 ## Run it
 
-**Docker (any OS), API + Postgres:**
+**Docker (any OS), API + web app + Postgres:**
 
 ```bash
 cp backend/.env.example backend/.env      # put your ANTHROPIC_API_KEY in it (Windows: copy)
 docker compose up --build
 ```
 
-Then open http://localhost:8000/docs. Without a key everything works except upload, which answers `503`.
+Then open http://localhost:8000 (web app) or http://localhost:8000/docs (API). Without a key everything works
+except upload, which answers `503`.
 
-**Without Docker** (Python 3.11, SQLite file):
+**Without Docker** (Python 3.11, SQLite file). This runs the API only, with Swagger at
+http://localhost:8000/docs; for the web app see "Frontend" below.
 
 macOS / Linux:
 
@@ -161,6 +173,10 @@ cd backend
 .venv/bin/python -m ruff check .
 ```
 
+That is 224 tests. Two more (the quota concurrency tests) need a real Postgres and are skipped unless
+`TEST_DATABASE_URL` points at a disposable one; CI runs all 226 with a Postgres service. The frontend has
+3 tests of its API client (`npm test`).
+
 **End-to-end check with the real model**, against any running instance (local or the live URL):
 
 ```bash
@@ -178,8 +194,10 @@ Settings are environment variables; see [backend/.env.example](backend/.env.exam
 
 ## Frontend
 
-A small React + TypeScript app (`frontend/`, Vite, no UI or state libraries). It uses only the API above.
-FastAPI serves the built files at `/` from the same image and URL, so there is no CORS and no second deploy; the
+A small React + TypeScript app (`frontend/`, Vite, no UI or state libraries). It uses only the API above:
+register and sign in, upload a PDF, list orders with a status filter, review an order (each field with its
+quote, page, what was read and why it was flagged), edit fields, confirm a flagged value as read, enter an
+order by hand, delete. FastAPI serves the built files at `/` from the same image and URL, so there is no CORS and no second deploy; the
 mount is added after every API route and only when the built files exist, so tests and a backend-only run are
 unchanged. The token is kept in `sessionStorage`; nothing about patients is stored in the browser or logged.
 
@@ -240,7 +258,8 @@ The data here is synthetic but handled as PHI.
 - **Auth:** JWT (HS256) with argon2 password hashes. Every order query filters by owner.
 - **PHI:** see "Privacy and logging" above.
 - **Deployment:** [render.yaml](render.yaml) describes the web service and database; a push to `main` deploys.
-  Secrets are Render environment variables. CI runs lint, tests and the Docker build.
+  Secrets are Render environment variables. CI runs backend lint and tests (with a Postgres service), the
+  frontend tests and build, and the Docker build.
 - Layout: `frontend/src/` (web app), `backend/app/` (`main`, `auth`, `orders`, `extractor`, `validation`, `models`, `db`, `config`),
   `backend/tests/`, `backend/scripts/`, `backend/samples/`, `docs/`.
 
@@ -251,6 +270,9 @@ The data here is synthetic but handled as PHI.
   no text layer. Production: run OCR and match quotes against it.
 - **First and last name can't be told apart by code.** If the model swaps them, both words are still in the
   quote. The live checks are what cover this.
+- **Labels are matched by text rules.** A quote is split into entries on `;`, `|`, new lines and wide gaps.
+  Two people's fields run together with no separator go to review, not to a guess. The words that mark another
+  person's birth date (guarantor, insured, subscriber, parent, guardian...) are a fixed list.
 - **Synchronous extraction.** The request waits for the model (3 to 15 s here; the call times out at 60 s).
   Production: a queue and a status to poll.
 - **Quotas count calls, not dollars.** The caps are exact under concurrency, but a long fax costs more than a
@@ -261,7 +283,7 @@ The data here is synthetic but handled as PHI.
 - **Names are stored as printed** (`DELGADO`, not `Delgado`). No normalization.
 - **No refusal fallback model.** If the model declines a document the upload answers `422`.
 - **Frontend scope:** no deep links or paging past 50 orders; the token sits in `sessionStorage` (production:
-  an httpOnly cookie).
+  an httpOnly cookie). Its automated tests cover the API client only; the screens were checked in the browser.
 - **Not built:** token refresh or revocation, password reset, rate limits on register and login,
   database migrations (tables are created at startup), NPPES registry lookup of the NPI.
 
@@ -276,13 +298,14 @@ budget; encryption at rest with managed keys; infrastructure as code.
 
 All of it was built with AI agents, the way I normally work, in gated stages:
 
-- **Claude Code** did intake, research, requirements and the plan (Claude Fable 5.2), then test cases and the
-  build (Claude Opus 5.5), then the final review (Fable 5.2).
-- **Codex** reviewed each stage independently. Its reviews are in `docs/*-feedback.md`, and
-  [docs/reviews/decisions.md](docs/reviews/decisions.md) records how every finding was handled, including the
-  ones I changed or deferred and why.
+- **Claude Code** did intake, research, requirements and the plan (Claude Fable 5.2), then test cases, the
+  build, the review fixes and the frontend (Claude Opus 5.5), and the final reviews (Fable 5.2).
+- **Codex** reviewed each stage independently, eleven reviews in all, and added edge-case tests of its own.
+  Its reviews are in `docs/*-feedback.md`, and [docs/reviews/decisions.md](docs/reviews/decisions.md) records
+  how every finding was handled, including the ones I changed or deferred and why.
 - Stage documents: [requirements](docs/02-requirements.md), [research](docs/01-research.md),
-  [plan](docs/03-plan.md), [test cases](docs/04-test-cases.md).
+  [plan](docs/03-plan.md), [test cases](docs/04-test-cases.md), [frontend](docs/06-frontend.md),
+  [live acceptance results](docs/acceptance-results.md).
 - The exported agent sessions are in `agent-sessions/`.
 - [AGENTS.md](AGENTS.md) has the commands and rules an agent needs to change this repo.
 
