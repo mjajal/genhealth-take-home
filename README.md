@@ -306,7 +306,8 @@ All of it was built with AI agents, the way I normally work, in gated stages:
 - Stage documents: [requirements](docs/02-requirements.md), [research](docs/01-research.md),
   [plan](docs/03-plan.md), [test cases](docs/04-test-cases.md), [frontend](docs/06-frontend.md),
   [live acceptance results](docs/acceptance-results.md).
-- The exported agent sessions are in `agent-sessions/`.
+- The exported Claude Code session is in [agent-sessions/](agent-sessions/README.md), with a note on the few
+  personal details removed from it. Codex's sessions are not exported; its output is the review files above.
 - [AGENTS.md](AGENTS.md) has the commands and rules an agent needs to change this repo.
 
 **Reuse:** I started from my own FastAPI + Docker starter (Dockerfile, CI workflow, `.gitattributes`, the

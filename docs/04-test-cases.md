@@ -169,4 +169,6 @@ their proof is M1 (automated tests can only show the request shape and our own r
 - Frontend: 3 tests of the API client (`npm test`), a clean TypeScript build, and browser checks FM1–FM6 in
   `06-frontend.md` (results in `reviews/decisions.md`).
 - Live: M1, M2 and M14 with the real model on the public URL, recorded in `acceptance-results.md`.
-- Still open: M7 (agent sessions exported and present in the delivered package).
+- M7: the Claude Code session is exported to `agent-sessions/` (personal details unrelated to the task redacted,
+  listed in its README; scanned for keys and tokens: none). Codex sessions are not exported. Still to check by
+  hand: that the package the reviewers receive contains the folder.

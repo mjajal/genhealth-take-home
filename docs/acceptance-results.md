@@ -36,8 +36,8 @@ Fresh clone (M9, M10): cloned the GitHub repo into an empty folder (commit `7278
 `docker compose up --build` → API healthy on Postgres, register, token and create-order work, and upload
 answers 503 without an API key, as the README says. Tests in the clone were not re-run (same commit as CI).
 
-Covers manual checks M1, M2, M4, M5, M12, M13, M14 in `04-test-cases.md`. Still open at this point: M7
-(session export).
+Covers manual checks M1, M2, M4, M5, M12, M13, M14 in `04-test-cases.md`. M7 (session export) was done afterwards: see
+`agent-sessions/README.md`.
 
 Automated suite: 226 backend tests (including the two Postgres quota concurrency tests, run in CI) and 3 frontend tests pass, ruff clean, CI green on the pushed commit.
 
