@@ -39,10 +39,10 @@ No frontend (R10 makes it optional). No queue: extraction is synchronous inside 
   function from the current values, the origins and `extraction`. An empty field carries its rejection code
   (or `missing`); a manual value resolves that field's extraction issue. Warnings come from the values:
   `implausible_age` stays for as long as the DOB is more than 120 years ago, whoever entered it;
-  `medium_confidence` applies only while the value's origin is `extracted`.
+  `medium_confidence` and `assumed_month_first` apply only while the value's origin is `extracted`.
 - Codes: `missing`, `not_found`, `not_an_order`, `low_confidence`, `no_source`, `source_mismatch`,
   `conflicting_values`, `not_ordering_provider`, `invalid_npi`, `invalid_date`, `ambiguous_date`,
-  `invalid_name`; warnings `implausible_age`, `medium_confidence`.
+  `invalid_name`; warnings `implausible_age`, `medium_confidence`, `assumed_month_first`.
 - `status` is never set by the client. It is `ready` only when all five fields are set and `issues` is empty.
 - Tables are created at startup (`create_all`). No migrations in the MVP (production next: Alembic).
 
@@ -95,7 +95,7 @@ Steps 1–4 all run before the model is called (R18).
   `Extraction = {is_order: bool, patient_first_name: F, patient_last_name: F, patient_dob: F (value as
   YYYY-MM-DD, quote as printed), provider_name: F, provider_npi: F,
   provider_role: ordering|referring|other|unknown, npi_role: ordering|referring|other|unknown,
-  provider_label: str|None, conflicts: list[field name], day_first_dates: bool}`.
+  provider_label: str|None, conflicts: list[field name], date_order: month_first|day_first|unknown}`.
 - **Prompt (system):** extract only what is printed; null when absent or unreadable, never infer; the ordering
   provider is the practitioner who prescribes and signs the order, not a referring physician or reviewer;
   `is_order` is true only when the document contains an order or prescription for equipment or supplies (a
@@ -104,7 +104,8 @@ Steps 1–4 all run before the model is called (R18).
   ordering provider's own labeled block and `unknown` when unclear;
   `provider_label` is the label printed next to that name; quote is the exact text with the value; page is
   1-based; list a field in `conflicts` if the document shows two different values for it; set
-  `day_first_dates` if the document's dates are clearly day-first; no reasoning text.
+  `date_order` from the document's own dates: `month_first` or `day_first` only when some date in it has a
+  number over 12 that settles it, otherwise `unknown`; no reasoning text.
 - **`accept()` rules, per field, in order** (first hit wins; the field becomes null and a note is added, with
   the value as read):
   0. `is_order` false → all five `not_an_order` (what was read stays in `extraction`) ·
@@ -113,9 +114,11 @@ Steps 1–4 all run before the model is called (R18).
   only; for DOB the date in the quote, read month-first, must equal the value) → `source_mismatch` ·
   5. field listed in `conflicts` → `conflicting_values` · 6. provider name when `provider_role` is not
   `ordering`, NPI when `npi_role` is not `ordering` (each judged on its own) → `not_ordering_provider` · 7. format check: `invalid_name`, `invalid_date` (not a real date, in the
-  future), `ambiguous_date` (two-digit year, or `day_first_dates`), `invalid_npi` (not `^[12]\d{9}$` or
+  future), `ambiguous_date` (two-digit year, or `date_order` is `day_first`), `invalid_npi` (not `^[12]\d{9}$` or
   bad check digit).
-  Warnings keep the value: `implausible_age` (> 120), `medium_confidence`.
+  Warnings keep the value: `implausible_age` (> 120), `medium_confidence`, and `assumed_month_first` (a
+  numeric DOB whose first two numbers are both 12 or less and differ, e.g. `04/05/1980`, when `date_order` is
+  `unknown`: it is read month-first, saved, and flagged so a person confirms it).
 - **Retries:** none, ours or the SDK's; the caller retries a 502. A wrong answer is not retried into shape; it
   goes to review.
 - **Interface:** `Extractor.extract(pdf: bytes) -> Extraction`, raising `ExtractionFailed(code, retryable)`.

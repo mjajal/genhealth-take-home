@@ -60,7 +60,7 @@ exported agent sessions (R12).
 ## Assumptions
 
 - A1 Users self-register (`POST /auth/register`) and log in for a bearer token, so reviewers can create their own accounts.
-- A2 The order's five fields only ever hold values that passed the checks. A value that fails (e.g. the sample's NPI) leaves its field null; what the document said is kept in the order's review notes (field, value as read, reason, source snippet and page), and the order is `needs_review`. The system never "corrects" a value. The user fixes it with an update, which is re-checked. Checks have two outcomes: **invalid** (field cleared, as above) and **warning** (value kept, order still `needs_review`); the warnings are a DOB with age > 120 (stays until the DOB changes, whoever entered it) and a medium-confidence extracted value (cleared when a person sets the field). What the model read is kept unchanged after corrections, so the original observation stays inspectable.
+- A2 The order's five fields only ever hold values that passed the checks. A value that fails (e.g. the sample's NPI) leaves its field null; what the document said is kept in the order's review notes (field, value as read, reason, source snippet and page), and the order is `needs_review`. The system never "corrects" a value. The user fixes it with an update, which is re-checked. Checks have two outcomes: **invalid** (field cleared, as above) and **warning** (value kept, order still `needs_review`); the warnings are a DOB with age > 120 (stays until the DOB changes, whoever entered it) a medium-confidence extracted value, and a DOB whose month-first reading the document doesn't confirm (A10); the last two are cleared when a person sets the field. What the model read is kept unchanged after corrections, so the original observation stays inspectable.
 - A3 Updates through CRUD run the same checks as extraction.
 - A4 The raw PDF is not stored (less PHI at rest; the framework's temp file for an upload in progress is deleted when the request ends); the order keeps the file name, page count and a SHA-256 hash. For each field we also keep the source snippet and page it came from, so a reviewer can verify it.
 - A5 The data is synthetic but handled as PHI: no document text or patient fields in logs.
@@ -70,10 +70,12 @@ exported agent sessions (R12).
   document info (A4), owner, created/updated times. The PDF doesn't define it; nothing else is added.
 - A9 An upload creates and saves an Order and returns it (the PDF says "before saving them"). Orders can also be
   created by hand through CRUD without a PDF.
-- A10 Numeric dates are read month-first (MM/DD/YYYY). This is a fixed decision, not a per-document guess: NPIs
-  and DME orders are US documents, and the sample's other dates (e.g. `02/24/24`) confirm it. A DOB is not saved
-  (null, with a review note) when the year has two digits, when the document's own dates show day-first order,
-  or when the model's date doesn't match the date as printed in its quote.
+- A10 Numeric dates are read month-first (MM/DD/YYYY), and the document has to back that up. A DOB is saved
+  with no flag when it can only be read one way (a number over 12, a month name, ISO) or when another date in
+  the same document settles month-first order (the sample's `02/24/24` does). When nothing settles it (e.g. a
+  lone `04/05/1980`), the month-first reading is saved **with a warning** and the order goes to review, so the
+  date is never silently reversed. A DOB is not saved (null, with a note) when the year has two digits, when
+  the document's own dates show day-first order, or when the model's date doesn't match the date as printed.
 - A11 A PDF that passes the upload checks (R18) but is blank or isn't an order still produces an Order with all
   fields missing and `needs_review`, not an error.
 

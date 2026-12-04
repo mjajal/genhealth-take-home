@@ -36,7 +36,8 @@ U27–U30, A36–A38 and M13 added.
 | U29 | R6, A11 | the same fields with `is_order=True` | name and DOB saved |
 | U30 | A2 | `compute_issues`: manual DOB `1900-12-05`; manual value over a `medium_confidence` extraction | `implausible_age` present; `medium_confidence` gone |
 | U15 | R5, A2 | NPI `9182734556`, good quote | null, `invalid_npi`, `value_as_read="9182734556"` |
-| U16 | A10 | DOB quote `03/15/80` (two-digit year); separately `day_first_dates=True` | null, `ambiguous_date` |
+| U16 | A10 | DOB quote `03/15/80` (two-digit year); separately `date_order="day_first"` | null, `ambiguous_date` |
+| U31 | A10 | DOB `1980-04-05` quoted `04/05/1980`: with `date_order="unknown"`; with `"month_first"`; and DOB quoted `03/15/1980` with `"unknown"` | first: value kept, warning `assumed_month_first`; second and third: kept, no warning |
 | U17 | R6 | provider confidence `medium` | value kept, warning `medium_confidence` |
 | U18 | R6 | name quote `"ARJUN RAJ, D.P.M."`, value `"Arjun Raj D.P.M"` | accepted (comparison ignores case and punctuation) |
 | U19 | R6 | DOB quote `"March 15, 1980"` and `"1980-03-15"` | accepted |
@@ -146,7 +147,7 @@ U27–U30, A36–A38 and M13 added.
 | R16 | M1, M4, M12 |
 | R17 | U23–U25, A28–A30 |
 | R18 | A23–A27, A38 |
-| A2, A10, A11 | U12, U15, U16, U20, U28–U30, A13, A21, A22, A37 |
+| A2, A10, A11 | U12, U15, U16, U20, U28–U31, A13, A21, A22, A37 |
 
 Every requirement has at least one test. R3, R4 and R9 depend on the real model and the live service, so
 their proof is M1 (automated tests can only show the request shape and our own rules).

@@ -34,3 +34,13 @@ did not exist at review time); they were updated here to match. Triage at 1:31 P
 | 7 | `UploadFile` spools to disk, contradicting "never touches disk"; no limit before buffering | Accept | Correct | Temp spooling accepted and documented (A4, plan security); `Content-Length` middleware (413/411) before the body is read. Test A38 |
 | 8 | Second fax was the first cut; early deploy does not prove Postgres; verify exports and history at handoff | Accept | Correct | Cut list reordered (second fax last); `/health` runs `SELECT 1`; register on the live URL once auth exists; final acceptance = both faxes, owner read-back, second user's 404. Tests M1, M2, M7, M13 |
 | – | Starter upgrade was written as definite | Accept | It is Maulik's decision (Q1) | Plan deployment section |
+
+## Gate A recheck: requirements
+
+Review: `docs/02-requirements-recheck-feedback.md` (Codex, verdict "ready for planning", three details).
+
+| # | Finding | Decision | Reason | Fixed in |
+|---|---|---|---|---|
+| 1 | Manual create and correction have no evidence rule | Accept | Same point as Gate B #1 | Already fixed there: all inputs get format checks, extracted values need a quote and page, user-entered values are marked `manual`, the original extraction is kept. Tests A8, A13 |
+| 2 | A fixed month-first default can silently reverse a lone `04/05/1980`; keep it null without corroboration | Accept in part | The document must now settle the order (`date_order` from the model). **Changed from Codex's suggestion:** with nothing to settle it, the month-first reading is saved with a warning and sent to review, not nulled. It is no longer silent, and a clearly printed US birth date is not thrown away | A10; plan schema `date_order` and warning `assumed_month_first`. Tests U16, U31 |
+| 3 | R17 marks every upstream error retryable | Accept | Same as Gate B #6 | Already fixed there: 503 `extraction_unavailable`, not retryable. Tests U23, A30 |
