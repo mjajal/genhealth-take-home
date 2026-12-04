@@ -26,21 +26,27 @@ sees an order. It must be live on a public Render URL, and the agent sessions mu
 | R2 | Upload endpoint: accepts a PDF and creates an Order holding patient first name, last name, DOB, ordering provider name and NPI | p1 Task 2; p2 "with a working document upload endpoint" | Must |
 | R3 | Extraction works on scanned faxes (image-only pages), multi-page and messy documents, including PDFs we have never seen | p1 Task 2: "including scanned faxes and messy, multi-page documents" | Must |
 | R4 | The ordering provider is the one who prescribes/signs the order, not a referring physician named elsewhere | p1 Task 2 "ordering provider" + the sample's two doctors | Must |
-| R5 | Extracted values are checked before saving: names non-empty; DOB a real date, not in the future (warn if age > 120); NPI 10 digits, starts with 1 or 2, valid check digit | p1 Task 3: "Checks the extracted values before saving them" | Must |
-| R6 | No guessing: a field the document doesn't contain is stored as missing (null), never invented; any missing or invalid field puts the order in a `needs_review` status with the reasons listed | p1 Task 3: "doesn't guess when a field is missing" | Must |
+| R5 | Extracted values are checked before saving: names non-empty; DOB a real calendar date, not in the future, stored as ISO `YYYY-MM-DD` (flag for review if age > 120); NPI 10 digits, starts with 1 or 2, valid check digit | p1 Task 3: "Checks the extracted values before saving them"; p1 Background: "a wrong value means a denied claim or a delayed patient" | Must |
+| R6 | No guessing: a field the document doesn't contain is stored as missing (null), never invented. The same applies when the document is unreadable for that field, gives two different values for it, or the date is ambiguous. Any missing or invalid field puts the order in a `needs_review` status with the reasons listed | p1 Task 3: "doesn't guess when a field is missing" | Must |
 | R7 | Every order and upload endpoint requires authentication (401 without valid credentials) | p1 Task 4: "Requires authentication" | Must |
 | R8 | A user sees and changes only their own orders; another user's order answers 404 | p1 Task 4: "each user can only see their own orders" | Must |
 | R9 | Deployed on a public Render URL, upload endpoint working there | p1 Task 5; p2 (highlighted): "If there is no public solution, your application will not be considered" | Must |
 | R10 | API in Python; a frontend, if any, in JS/TS | p2 | Must |
-| R11 | Production-ready MVP basics: health check, OpenAPI docs, upload limits (PDF only, size cap), clear errors when the LLM fails (no unhandled 500s), no PHI in logs, automated tests, Docker, README | p1: "plus whatever else you think a production-ready MVP needs" | Should |
+| R11 | Production-ready MVP basics: health check, OpenAPI docs, upload limits (PDF only, size and page cap; corrupt or password-protected PDFs get a clear 4xx), clear errors and a timeout when the LLM fails (no unhandled 500s), hashed passwords, no PHI in logs, automated tests, CI, Docker, README | p1: "plus whatever else you think a production-ready MVP needs" | Should |
 | R12 | Agent session(s) exported and included with the submission | p2: "If they are missing, your application will not be considered" | Must |
 | R13 | Commit as you go; history is readable | p2 | Must |
+| R14 | The repo is easy to change with an AI agent: `AGENTS.md` with commands and rules, tests that run in one command, small clear modules | p1: "Build this the way you would on a team like ours" and the 90-minute pair session "where we make a small change to your project together, using AI" | Should |
+| R15 | The public upload endpoint can't be used to run up the LLM bill: registration is open, so cap uploads per user (simple rate or daily limit) | p1 "production-ready MVP" + p1 Task 5 (public) | Should |
+| R16 | A reviewer can try the live API in about a minute: README gives the public URL and the exact steps (register, get a token, upload a PDF), and the upload answers within Render's request timeout | p1 Task 2: "we will test it with PDFs you have never seen"; p2 "working document upload endpoint" | Must |
 
 ## Deliverables
 
 - Public Render URL (API, with `/docs` for trying it).
 - Repo link or zip with `.git` (README, code, tests, `docs/`, exported agent sessions).
 - Email both to mahum@genhealth.ai and mike@genhealth.ai (Maulik sends it).
+
+Submission is rejected outright if either is missing: the public URL with a working upload (R9, R16), or the
+exported agent sessions (R12).
 
 ## Constraints
 
@@ -58,6 +64,22 @@ sees an order. It must be live on a public Render URL, and the agent sessions mu
 - A5 The data is synthetic but handled as PHI: no document text or patient fields in logs.
 - A6 Database: Render Postgres in production, SQLite locally and in tests, chosen by `DATABASE_URL`.
 - A7 Swagger UI at `/docs` is the reviewer's interface. A frontend is optional (see Q2).
+- A8 An Order is: the five fields (each nullable), a status (`needs_review` or `ready`), review notes, source
+  document info (A4), owner, created/updated times. The PDF doesn't define it; nothing else is added.
+- A9 An upload creates and saves an Order and returns it (the PDF says "before saving them"). Orders can also be
+  created by hand through CRUD without a PDF.
+- A10 Dates are read in US order (MM/DD/YYYY), as on the sample. A date that could be read two ways with no
+  other clue (e.g. a two-digit year) is not saved; it goes to review notes.
+- A11 A PDF that isn't an order, or is blank, still produces an Order with all fields missing and `needs_review`,
+  not an error. Only files that aren't valid PDFs are rejected.
+
+## Risks to check in the plan
+
+- Exported agent sessions are verbatim. They include this project's private instructions and anything printed
+  in the session. So: never print the API key or `.env` contents, read the export before sending, and don't put
+  the sessions in a public repo without reading them first (ties Q3 and Q4 together).
+- Extraction time on a long scanned PDF vs Render's request timeout: measure on the sample after the first deploy.
+- The 3-hour window is "consecutive": the email goes out by 4:00 PM ET even if something is unfinished.
 
 ## Open questions (for Maulik)
 
