@@ -61,3 +61,5 @@ tr.clickable:hover { background: #f5f7fb; }
 .muted { color: var(--muted); }
 .filters button { padding: 0.3rem 0.75rem; }
 footer { text-align: center; color: var(--muted); font-size: 0.85rem; padding: 2rem 1rem; }
+.band h2 { font-size: 1.5rem; margin-top: 0.35rem; color: #dbe6ff; }
+footer a { color: var(--primary); }

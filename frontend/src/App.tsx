@@ -15,6 +15,15 @@ function Status({ status }: { status: Order['status'] }) {
   return <span className={`chip ${status}`}>{STATUS_TEXT[status]}</span>
 }
 
+function Footer() {
+  return (
+    <footer>
+      Take-home assignment by <a href="https://github.com/mjajal" target="_blank" rel="noopener noreferrer">mjajal</a>
+      {' '}· synthetic data only
+    </footer>
+  )
+}
+
 const msg = (e: unknown) => (e instanceof Error ? e.message : 'Something went wrong')
 
 export default function App() {
@@ -41,7 +50,7 @@ export default function App() {
         {openId ? <OrderDetail id={openId} onBack={() => setOpenId(null)} onOpen={setOpenId} />
           : <Orders onOpen={setOpenId} />}
       </main>
-      <footer>Take-home for GenHealth · synthetic data only</footer>
+      <Footer />
     </>
   )
 }
@@ -71,8 +80,8 @@ function Login({ notice, onDone }: { notice: string; onDone: () => void }) {
   return (
     <>
       <div className="band">
-        <p className="eyebrow" style={{ color: '#cfe0ff' }}>DME order intake</p>
-        <h1>Faxed orders, read and checked.</h1>
+        <h1>DME order intake</h1>
+        <h2>Faxed orders, read and checked.</h2>
         <p>Upload a faxed order. Every value comes with the quote and page it was read from, and nothing is guessed.</p>
       </div>
       <main>
@@ -94,6 +103,7 @@ function Login({ notice, onDone }: { notice: string; onDone: () => void }) {
           </div>
         </form>
       </main>
+      <Footer />
     </>
   )
 }
