@@ -74,63 +74,131 @@ def parse_iso(value: str) -> date | None:
         return None
 
 
-def _numeric_date(quote: str) -> tuple[int, int, str] | None:
-    m = re.search(r"\b(\d{1,2})[/.\-](\d{1,2})[/.\-](\d{2}|\d{4})\b", quote)
-    return (int(m.group(1)), int(m.group(2)), m.group(3)) if m else None
+DATE_PATTERNS = (  # (kind, regex); ISO first so its parts aren't re-read as a numeric date
+    ("iso", re.compile(r"\b(\d{4})-(\d{1,2})-(\d{1,2})\b")),
+    ("num", re.compile(r"\b(\d{1,2})[/.\-](\d{1,2})[/.\-](\d{2}|\d{4})\b")),
+    ("mdy", re.compile(r"\b([A-Za-z]{3,9})\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})\b")),
+    ("dmy", re.compile(r"\b(\d{1,2})(?:st|nd|rd|th)?\s+([A-Za-z]{3,9})\.?,?\s+(\d{4})\b")),
+)
 
 
-def quote_date(quote: str) -> tuple[date | None, str | None]:
-    """The date printed in a quote, read month-first. Returns (date, problem) where problem is a check code."""
-    if m := re.search(r"\b(\d{4})-(\d{2})-(\d{2})\b", quote):
-        return parse_iso(m.group(0)), None
-    if num := _numeric_date(quote):
-        a, b, y = num
-        if len(y) == 2:
-            return None, "ambiguous_date"
-        try:
-            return date(int(y), a, b), None
-        except ValueError:
-            return None, "source_mismatch"
-    words = re.findall(r"[a-z]+|\d+", quote.lower())
-    for i, w in enumerate(words):
-        if w[:3] in MONTHS:
-            nums = [int(x) for x in words[max(0, i - 1):i + 3] if x.isdigit()]
-            years = [n for n in nums if n >= 1000]
-            days = [n for n in nums if n <= 31]
-            if years and days:
-                try:
-                    return date(years[0], MONTHS[w[:3]], days[0]), None
-                except ValueError:
-                    return None, "source_mismatch"
-    return None, "source_mismatch"
+def _dates(quote: str) -> list[dict]:
+    """Every date printed in the quote, read month-first, with its position.
+    Each: {start, date (or None), problem (check code or None), num ((a, b, year) for numeric dates)}."""
+    found, taken = [], []
+    for kind, rx in DATE_PATTERNS:
+        for m in rx.finditer(quote):
+            if any(m.start() < e and s < m.end() for s, e in taken):
+                continue
+            g, num, problem, d = m.groups(), None, None, None
+            try:
+                if kind == "iso":
+                    d = date(int(g[0]), int(g[1]), int(g[2]))
+                elif kind == "num":
+                    num = (int(g[0]), int(g[1]), g[2])
+                    if len(g[2]) == 2:
+                        problem = "ambiguous_date"
+                    else:
+                        d = date(int(g[2]), num[0], num[1])
+                else:
+                    month, day = (g[0], g[1]) if kind == "mdy" else (g[1], g[0])
+                    if month[:3].lower() not in MONTHS:
+                        continue
+                    d = date(int(g[2]), MONTHS[month[:3].lower()], int(day))
+            except ValueError:
+                problem = "source_mismatch"
+            taken.append((m.start(), m.end()))
+            found.append({"start": m.start(), "date": d, "problem": problem, "num": num})
+    return sorted(found, key=lambda x: x["start"])
+
+
+def _label_before(quote: str, pos: int, kinds: dict[str, re.Pattern]) -> str | None:
+    """The kind of the closest label that ends before pos ('birth', 'other', 'order', ...), or None."""
+    best, best_end = None, -1
+    for kind, rx in kinds.items():
+        for m in rx.finditer(quote):
+            if best_end < m.end() <= pos:
+                best, best_end = kind, m.end()
+    return best
+
+
+def dob_in_quote(quote: str) -> tuple[date | None, str | None, tuple | None]:
+    """The birth date in a quote: the date under a birth label, or the only date when nothing is labeled.
+    A quote whose dates are labeled as something else (visit, signature...) or that has two different
+    candidates is not evidence of a birth date. Returns (date, problem, numeric parts)."""
+    found = _dates(quote)
+    labeled = [(_label_before(quote, d["start"], {"birth": BIRTH, "other": OTHER_DATE}), d) for d in found]
+    birth = [d for k, d in labeled if k == "birth"]
+    if birth:
+        candidates = birth
+    elif labeled and all(k is None for k, _ in labeled):
+        candidates = [d for _, d in labeled]
+    else:
+        return None, "source_mismatch", None
+    if len({(c["date"], c["problem"]) for c in candidates}) > 1:
+        return None, "source_mismatch", None  # two different dates could be the birth date
+    c = candidates[0]
+    return c["date"], c["problem"], c["num"]
 
 
 def today() -> date:
     return date.today()  # one place to pin "today" in tests
 
 
+def _spans(s: str) -> list[tuple[str, int]]:
+    """Case-folded Unicode word tokens with their offsets. Punctuation separates tokens, and a run of single
+    letters is one token, so the credential 'D.P.M.' and 'DPM' compare equal."""
+    out: list[list] = []
+    for m in re.finditer(r"[^\W\d_]+", s):
+        t = m.group().casefold()
+        if len(m.group()) == 1 and out and out[-1][2]:
+            out[-1][0] += t
+        else:
+            out.append([t, m.start(), len(m.group()) == 1])
+    return [(t, start) for t, start, _ in out]
+
+
 def _tokens(s: str) -> list[str]:
-    """Unicode word tokens, case-folded; punctuation (commas, dots in D.P.M.) separates tokens."""
-    return re.findall(r"[^\W\d_]+", s.casefold())
+    return [t for t, _ in _spans(s)]
 
 
-def _name_supported(value: str, quote: str) -> bool:
-    """Every whole name token must appear as a whole token in the quote ('Ann' is not in 'Joanne')."""
-    want = _tokens(value)
-    return bool(want) and set(want) <= set(_tokens(quote))
+def _name_positions(value: str, quote: str) -> list[int]:
+    """Where the whole name appears in the quote as one unbroken run of words, in order.
+    'Ann' is not in 'Joanne', and 'Helen Grant' is not in 'Alan Grant ...; Helen Okafor'."""
+    want, q = _tokens(value), _spans(quote)
+    n = len(want)
+    return [q[i][1] for i in range(len(q) - n + 1) if n and [t for t, _ in q[i:i + n]] == want]
 
 
-def _digit_runs(s: str) -> list[str]:
-    """Complete numbers in the text; single spaces or dashes inside a number are allowed (123-456-7893)."""
-    return [re.sub(r"\D", "", m) for m in re.findall(r"\d(?:[ \-]?\d)*", s)]
+def _npi_positions(npi: str, quote: str) -> list[int]:
+    """Where the NPI appears as a complete number (single spaces or dashes inside it are allowed)."""
+    return [m.start() for m in re.finditer(r"\d(?:[ \-]?\d)*", quote) if re.sub(r"\D", "", m.group()) == npi]
 
 
-# Words showing that a quote is about someone or something other than what we want.
+# Labels that say whose name/number or what kind of date follows.
 OTHER_ROLE = re.compile(r"\brefer|\bprimary care\b|\bpcp\b|\breviewed by\b|\bcompleted by\b", re.IGNORECASE)
 ORDER_ROLE = re.compile(r"prescrib|\border|treating", re.IGNORECASE)
 OTHER_DATE = re.compile(r"visit|service|\bsign|onset|admi|discharge|delivery|order date|\bdate:|\bdos\b|\bfax|\bsent\b|printed",
                         re.IGNORECASE)
 BIRTH = re.compile(r"birth|\bdob\b|\bd\.o\.b|\bborn\b", re.IGNORECASE)
+ROLES = {"order": ORDER_ROLE, "other": OTHER_ROLE}
+
+
+def _ordering_role_ok(quote: str, positions: list[int], label: str | None) -> bool:
+    """Each place the value appears must sit under an ordering label. With no label in front of it, the quote
+    decides: another role only, or both roles (so we can't tell which person is which) → not accepted;
+    no role words in the quote → the printed label next to the name decides."""
+    for pos in positions:
+        role = _label_before(quote, pos, ROLES)
+        if role == "other":
+            return False
+        if role is None:
+            has_order, has_other = bool(ORDER_ROLE.search(quote)), bool(OTHER_ROLE.search(quote))
+            if has_other:
+                return False  # other role only, or an association we can't resolve
+            if not has_order and label and OTHER_ROLE.search(label) and not ORDER_ROLE.search(label):
+                return False
+    return True
 
 
 # ---- manual input (POST / PATCH) ----------------------------------------------------------------------------
@@ -172,24 +240,15 @@ def _check(field: str, r: FieldReading, ex: Extraction, page_count: int) -> tupl
         return "not_ordering_provider", None
     if field == "provider_npi" and ex.npi_role != Role.ordering:
         return "not_ordering_provider", None
-    if field in ("provider_name", "provider_npi"):
-        # The model's role flag must not override the document: a quote or label that names another role
-        # (e.g. "Referring Physician") and no ordering role is rejected.
-        # The label belongs to the name; an NPI is judged on its own quote.
-        evidence = f"{r.quote} {ex.provider_label or ''}" if field == "provider_name" else r.quote
-        if OTHER_ROLE.search(evidence) and not ORDER_ROLE.search(evidence):
-            return "not_ordering_provider", None
 
     if field == "patient_dob":
         value = parse_iso(r.value)
         if value is None:
             return "invalid_date", None
-        if OTHER_DATE.search(r.quote) and not BIRTH.search(r.quote):
-            return "source_mismatch", None  # the quoted date is a visit/signature/etc. date, not a birth date
-        printed, problem = quote_date(r.quote)
+        printed, problem, num = dob_in_quote(r.quote)  # the date bound to a birth label, not just any date
         if problem:
             return problem, None
-        if ex.date_order == DateOrder.day_first and _numeric_date(r.quote):
+        if ex.date_order == DateOrder.day_first and num:
             return "ambiguous_date", None
         if printed != value:
             return "source_mismatch", None
@@ -198,14 +257,20 @@ def _check(field: str, r: FieldReading, ex: Extraction, page_count: int) -> tupl
         return None, value
     if field == "provider_npi":
         npi = re.sub(r"\D", "", r.value)
-        if not npi or npi not in _digit_runs(r.quote):  # a complete number, not part of a longer one
+        positions = _npi_positions(npi, r.quote) if npi else []
+        if not positions:  # a complete number, not part of a longer one
             return "source_mismatch", None
+        if not _ordering_role_ok(r.quote, positions, None):  # the model's role flag must not override the page
+            return "not_ordering_provider", None
         return (None, npi) if is_valid_npi(npi) else ("invalid_npi", None)
     # names
     if not is_valid_name(r.value):
         return "invalid_name", None
-    if not _name_supported(r.value, r.quote):
+    positions = _name_positions(r.value, r.quote)
+    if not positions:
         return "source_mismatch", None
+    if field == "provider_name" and not _ordering_role_ok(r.quote, positions, ex.provider_label):
+        return "not_ordering_provider", None
     return None, r.value.strip()
 
 
@@ -262,7 +327,7 @@ def compute_issues(values: dict, origins: dict, extraction: dict | None) -> list
             if read["confidence"] == "medium":
                 issues.append(_issue(f, "medium_confidence"))
             if f == "patient_dob" and extraction.get("date_order") == "unknown":
-                num = _numeric_date(read["quote"] or "")
+                num = dob_in_quote(read["quote"] or "")[2]
                 if num and num[0] <= 12 and num[1] <= 12 and num[0] != num[1]:
                     issues.append(_issue(f, "assumed_month_first"))
     return issues

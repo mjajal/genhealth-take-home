@@ -178,8 +178,7 @@ acceptance), and the README says the frontend was cut.
 
 ## Open questions (for Maulik)
 
-- Q1 Same-origin serving through FastAPI (recommended above), or keep the backend image untouched and accept
-  CORS plus a second Render service?
+- Q1 **Decided (Maulik, Dec 4, ~2:20 PM ET): same URL, served through FastAPI.** No separate static site.
 - Q2 Is a text wordmark enough, or do you want the GenHealth logo in the header? Recommended: no logo.
 - Q3 Does this doc get its own Codex gate, or is it reviewed with the code at Gate D? Recommended: Gate D,
   given the clock.

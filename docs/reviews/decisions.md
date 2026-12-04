@@ -77,3 +77,16 @@ needed", reviewed commit `af67201`). Triage at 2:07 PM.
 | T9 | A20 used the retired `field_sources`; A13 missed the quote; A14 mixed edit | Accept | | A20 checks SHA-256 of the bytes, filename, origins; A13 compares the full observation; mixed valid+invalid PATCH persists nothing |
 | T10 | NPI starting with 2; pinned today/tomorrow and age 120/121; exact reasons | Accept | | `validation.today()` is pinned in tests; exact codes asserted; `2123456784` checked by hand |
 | T11 | Tests run startup `init_db()` on the developer database | Accept | Correct | `conftest.py` forces `DATABASE_URL=sqlite://`; checked that no `orders.db` is created |
+
+## Extraction recheck
+
+Review: `docs/05-extraction-recheck-feedback.md` (Codex: the five Gate C regressions are fixed; two high
+findings remain). Triage at 2:19 PM.
+
+| # | Finding | Decision | Reason | Fixed in |
+|---|---|---|---|---|
+| 1 | "Referring physician: Alan Grant MD; Ordering physician: Helen Okafor MD" accepted Alan Grant, and the mixed name "Helen Grant", as ordering provider | Accept | Real bug: a role word anywhere in the quote applied to the whole quote, and name words were matched as a set | `validation.py`: a name must appear as one unbroken run of words, in order; each place it appears must sit under an ordering label (the closest label before it). With no label before it, a quote that names another role, or both roles, goes to review. Same rule for NPIs in a quote with several numbers. Tests: both label orders, the mixed name, an unresolvable quote, two-NPI quotes, and the dual-role positive case |
+| 2 | "Visit date: 06/19/2024; DOB: 03/15/1980" accepted 2024-06-19 as DOB and rejected the real one | Accept | Real bug: the birth label applied to the whole quote and parsing took the first date | `dob_in_quote()`: every date in the quote is found with its position and bound to the closest label before it; the birth-labeled date is used. No birth label: only an unlabeled single date counts; other labels or two different dates go to review. The month-first warning uses the same date. Tests: both label orders, word-form dates, two unlabeled dates |
+| 3 | "Arjun Raj D.P.M." did not support "Arjun Raj DPM" | Accept | Correct | A run of single letters is one word, so `D.P.M.` and `DPM` compare equal; whole-name boundaries are kept. Tests with both spellings in both directions |
+
+All three real faxes still pass locally against the real model after these changes (same expected files).

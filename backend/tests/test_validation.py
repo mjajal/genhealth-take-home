@@ -312,3 +312,68 @@ def test_name_length_capped():  # final review
 def test_unrelated_words_do_not_reject_a_birth_date(quote):  # final review
     values, _, _ = run(good(patient_dob=reading("1980-03-15", quote)))
     assert values["patient_dob"] == date(1980, 3, 15)
+
+
+# ---- Codex extraction recheck (docs/05-extraction-recheck-feedback.md): bind each value to its own label ------
+
+TWO_DOCTORS = "Referring physician: Alan Grant MD; Ordering physician: Helen Okafor MD"
+
+
+@pytest.mark.parametrize("quote", [TWO_DOCTORS, "Ordering physician: Helen Okafor MD; Referring physician: Alan Grant MD"])
+@pytest.mark.parametrize("value,code", [("Helen Okafor MD", None), ("Alan Grant MD", "not_ordering_provider"),
+                                        ("Helen Grant MD", "source_mismatch")])
+def test_provider_bound_to_its_own_label(quote, value, code):
+    values, record, issues = run(good(provider_name=reading(value, quote), provider_label="Ordering physician"))
+    assert record["fields"]["provider_name"]["outcome"] == (code or "accepted")
+    assert values["provider_name"] == (value if code is None else None)
+    if code:
+        assert status_for(values, issues) == "needs_review"
+
+
+def test_provider_role_unresolvable_goes_to_review():
+    quote = "Physicians: Helen Okafor MD and Alan Grant MD (referring)"
+    values, record, _ = run(good(provider_name=reading("Helen Okafor MD", quote)))
+    assert values["provider_name"] is None
+    assert record["fields"]["provider_name"]["outcome"] == "not_ordering_provider"
+
+
+@pytest.mark.parametrize("quote", ["Referring NPI: 1245319599; Ordering NPI: 1234567893",
+                                   "Ordering NPI: 1234567893; Referring NPI: 1245319599"])
+@pytest.mark.parametrize("npi,accepted", [("1234567893", True), ("1245319599", False)])
+def test_npi_bound_to_its_own_label(quote, npi, accepted):
+    values, record, _ = run(good(provider_npi=reading(npi, quote)))
+    assert values["provider_npi"] == (npi if accepted else None)
+    if not accepted:
+        assert record["fields"]["provider_npi"]["outcome"] == "not_ordering_provider"
+
+
+@pytest.mark.parametrize("quote", ["Visit date: 06/19/2024; DOB: 03/15/1980", "DOB: 03/15/1980; Visit date: 06/19/2024",
+                                   "Date of Birth: March 15, 1980  Signed: 06/19/2024"])
+@pytest.mark.parametrize("dob,accepted", [("1980-03-15", True), ("2024-06-19", False)])
+def test_dob_bound_to_birth_label(quote, dob, accepted):
+    values, record, issues = run(good(patient_dob=reading(dob, quote)))
+    if accepted:
+        assert values["patient_dob"] == date(1980, 3, 15)
+    else:
+        assert values["patient_dob"] is None
+        assert record["fields"]["patient_dob"]["outcome"] == "source_mismatch"
+        assert status_for(values, issues) == "needs_review"
+
+
+def test_two_unlabeled_dates_are_ambiguous():
+    values, record, _ = run(good(patient_dob=reading("1980-03-15", "03/15/1980  06/19/2024")))
+    assert values["patient_dob"] is None and record["fields"]["patient_dob"]["outcome"] == "source_mismatch"
+
+
+def test_month_first_warning_uses_the_birth_date_not_the_first_date():
+    _, _, issues = run(good(patient_dob=reading("1980-04-05", "Visit date: 06/19/2024; DOB: 04/05/1980")))
+    assert codes(issues) == {"assumed_month_first"}
+    _, _, issues = run(good(patient_dob=reading("1980-03-15", "Visit date: 06/05/2024; DOB: 03/15/1980")))
+    assert issues == []
+
+
+@pytest.mark.parametrize("value", ["Arjun Raj DPM", "Arjun Raj D.P.M", "Arjun Raj D.P.M."])
+@pytest.mark.parametrize("quote", ["Prescriber: Arjun Raj D.P.M.", "Prescriber: ARJUN RAJ, DPM"])
+def test_credential_punctuation_varies(value, quote):
+    values, _, _ = run(good(provider_name=reading(value, quote)))
+    assert values["provider_name"] == value
