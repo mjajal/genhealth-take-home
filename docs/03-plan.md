@@ -143,7 +143,7 @@ Steps 1–4 all run before the model is called (R18).
 
 `DATABASE_URL` (default `sqlite:///./orders.db`; `postgres://` is rewritten to `postgresql+psycopg://`),
 `JWT_SECRET`, `ANTHROPIC_API_KEY`, `CLAUDE_MODEL`, `MAX_UPLOAD_MB=10`, `MAX_PAGES=50`,
-`USER_DAILY_UPLOADS=20`, `GLOBAL_DAILY_UPLOADS=200`, `LLM_TIMEOUT_S=60`, `PORT` (Render sets it).
+`USER_DAILY_UPLOADS=20`, `GLOBAL_DAILY_UPLOADS=100`, `LLM_TIMEOUT_S=60`, `PORT` (Render sets it).
 
 ## File layout
 
@@ -212,7 +212,7 @@ Never cut: R1–R9, R12, R16–R18, the live deploy and its acceptance check.
 - The source quote is written by the model; the check that the value appears in its own quote catches
   inconsistency, not a quote the model invented. Production: OCR text layer to verify quotes against.
 - DOB quotes are parsed in numeric, ISO and "Month D, YYYY" forms only; anything else goes to review.
-- Daily quotas are best-effort, not a real spend budget. The check counts rows and then inserts one, which is
-  not atomic: simultaneous uploads can overshoot a cap by the number in flight. Production: an atomic counter.
+- Daily quotas (20 per user, 100 global, per UTC day) are enforced atomically with a Postgres advisory lock
+  (updated after the plan; see README "Quota rules"). They count calls, not dollars.
 - The order check, the provider role and the NPI's link to the provider are the model's own statements; the
   code only enforces them. The live acceptance check is what tests them. No NPPES registry lookup. No migrations. No token refresh or revocation.

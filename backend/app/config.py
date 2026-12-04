@@ -30,7 +30,7 @@ LLM_TIMEOUT_S = _int("LLM_TIMEOUT_S", 60)
 MAX_UPLOAD_MB = _int("MAX_UPLOAD_MB", 10)
 MAX_PAGES = _int("MAX_PAGES", 50)
 USER_DAILY_UPLOADS = _int("USER_DAILY_UPLOADS", 20)
-GLOBAL_DAILY_UPLOADS = _int("GLOBAL_DAILY_UPLOADS", 200)
+GLOBAL_DAILY_UPLOADS = _int("GLOBAL_DAILY_UPLOADS", 100)
 
 # Render sets RENDER_GIT_COMMIT; /health reports it so a deploy can be matched to a commit.
 VERSION = os.getenv("RENDER_GIT_COMMIT", "dev")[:7]

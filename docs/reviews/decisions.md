@@ -139,3 +139,18 @@ API unchanged, sample fax acceptance 0 failures), browser FM1–FM6 against the 
 register, review screen with evidence, invalid then valid NPI edit, fake PDF → "Upload a PDF file" with no
 retry, delete, sign out; no patient data in localStorage, URL or console). Cut: the second-account check of FM5
 in the browser (covered by API tests A17/A18).
+
+## Quota enforcement (requested by Maulik, 2:57 PM)
+
+Replaces the deferred Gate B finding 5b (count-then-insert could overshoot under concurrency).
+
+- Caps: 20 extractions per user and 100 globally per UTC day (`USER_DAILY_UPLOADS`, `GLOBAL_DAILY_UPLOADS`;
+  the global default was 200).
+- `_reserve_quota` takes `pg_advisory_xact_lock` on Postgres, counts, inserts the reservation and commits
+  before the model call; the commit (or the rollback on a 429) releases the lock. SQLite uses an in-process lock.
+- Timeouts and other failed calls count (the reservation is already committed); uploads rejected before the
+  model and uploads refused by the quota use nothing (existing tests A23–A27, A28, A31, A32).
+- `tests/test_quota_concurrency.py`: 12 simultaneous uploads against real Postgres; exactly 3 pass a user cap
+  of 3 and exactly 4 pass a global cap of 4. **Checked that both tests fail with the lock removed** (12 of 12
+  got through). CI runs them against a Postgres service container.
+- README: "Quota rules", "Privacy and logging", and the missing-NPI reliability example.

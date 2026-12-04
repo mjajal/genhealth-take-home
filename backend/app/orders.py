@@ -1,8 +1,10 @@
 """Order CRUD and PDF upload. Every query is scoped to the current user; anyone else's order is a 404."""
 
+import contextlib
 import hashlib
 import io
 import logging
+import threading
 import time
 import uuid
 from datetime import datetime
@@ -11,7 +13,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile
 from pypdf import PdfReader
-from sqlmodel import Session, func, select
+from sqlmodel import Session, func, select, text
 
 from app import config
 from app.auth import CurrentUser
@@ -123,18 +125,40 @@ def _check_pdf(data: bytes, content_type: str | None) -> int:
     return pages
 
 
+QUOTA_LOCK_KEY = 7_284_635_190  # any fixed 64-bit number; names the advisory lock for upload reservations
+_local_quota_lock = threading.Lock()  # SQLite (local runs, tests) has no advisory locks
+
+
+def _count_today(session: Session, user_id=None) -> int:
+    since = datetime.combine(utcnow().date(), dtime.min)  # UTC day
+    q = select(func.count()).select_from(UploadAttempt).where(UploadAttempt.created_at >= since)
+    if user_id is not None:
+        q = q.where(UploadAttempt.user_id == user_id)
+    return session.exec(q).one()
+
+
 def _reserve_quota(session: Session, user) -> None:
-    # shortcut: count-then-insert is not atomic, so simultaneous uploads can overshoot a cap slightly;
-    # an atomic counter is the production fix (docs/03-plan.md "Known limits").
-    since = datetime.combine(utcnow().date(), dtime.min)
-    count = select(func.count()).select_from(UploadAttempt).where(UploadAttempt.created_at >= since)
-    if session.exec(count.where(UploadAttempt.user_id == user.id)).one() >= config.USER_DAILY_UPLOADS:
-        raise HTTPException(429, {"code": "user_quota", "message": "Daily upload limit reached", "retryable": True})
-    if session.exec(count).one() >= config.GLOBAL_DAILY_UPLOADS:
-        raise HTTPException(429, {"code": "global_quota", "message": "Service upload limit reached for today",
-                                  "retryable": True})
-    session.add(UploadAttempt(user_id=user.id))
-    session.commit()
+    """Reserve one model call against both daily caps, atomically, and commit before the model is called.
+
+    Postgres: pg_advisory_xact_lock serializes every reservation (count + insert) across all workers and
+    instances; the lock is released by the commit. So concurrent uploads can never take more than the cap.
+    A reservation is a model call: it counts even if the call then fails or times out. Uploads rejected
+    before this point (not a PDF, too big, password-protected...) never get here, so they use nothing."""
+    postgres = session.get_bind().dialect.name == "postgresql"
+    lock = contextlib.nullcontext() if postgres else _local_quota_lock
+    with lock:
+        if postgres:
+            session.exec(text("SELECT pg_advisory_xact_lock(:k)").bindparams(k=QUOTA_LOCK_KEY))
+        if _count_today(session, user.id) >= config.USER_DAILY_UPLOADS:
+            session.rollback()  # ends the transaction, releasing the lock
+            raise HTTPException(429, {"code": "user_quota", "retryable": True,
+                                      "message": f"Daily limit of {config.USER_DAILY_UPLOADS} extractions reached"})
+        if _count_today(session) >= config.GLOBAL_DAILY_UPLOADS:
+            session.rollback()
+            raise HTTPException(429, {"code": "global_quota", "retryable": True,
+                                      "message": "The service's daily extraction limit is reached; try tomorrow"})
+        session.add(UploadAttempt(user_id=user.id))
+        session.commit()  # reservation is durable before the model call; releases the advisory lock
 
 
 @router.post("/upload", status_code=201, response_model=OrderOut)

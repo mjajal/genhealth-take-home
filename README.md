@@ -66,10 +66,27 @@ first request can take about a minute while it wakes.
 The sample's NPI fails the CMS check digit, so it is not saved as the provider's NPI; what the fax says is kept
 next to the reason. The provider is the prescriber on page 1, not the referring physician on page 2.
 
+### Reliability example: a missing NPI is left missing
+
+`backend/samples/referral-fax-no-npi.pdf` is a synthetic two-page scanned fax built to tempt a guess. Page 1
+has a **referring** doctor with a valid NPI (`Referring NPI: 1245319599`). Page 2 is the order, signed by the
+**ordering** physician, Helen Okafor, MD, whose NPI line is blank (`NPI: ____`). Result on the live service:
+
+```json
+{"provider_name": "Helen Okafor, MD", "provider_npi": null, "status": "needs_review",
+ "issues": [{"field": "provider_npi", "code": "not_found", "message": "Not found in the document."}]}
+```
+
+The ordering provider comes from page 2, and the NPI stays empty instead of borrowing the referring doctor's
+valid number from page 1. Even if the model had returned that number, the code would reject it: an NPI is only
+accepted when its quote ties it to the ordering role (`Referring NPI: ...` is rejected as
+`not_ordering_provider`). The third sample, `order-fax-complete.pdf`, is the control: every field printed,
+valid NPI, status `ready`. Live results: [docs/acceptance-results.md](docs/acceptance-results.md).
+
 ## How it decides what to save
 
 1. **Upload checks, before any model call:** PDF signature and content type, 10 MB and 50 pages at most, not
-   password-protected, readable. A daily quota per user and across all users (the endpoint spends money).
+   password-protected, readable. Then a daily extraction quota (below).
 2. **One Claude call** (`claude-sonnet-5-5`) with the whole PDF inline, so scanned, image-only pages are read
    by vision. The reply is constrained to a schema: for each field a value, a verbatim quote, a page and a
    confidence, plus whether the document is an order, the role of the named provider, the role the NPI belongs
@@ -174,14 +191,54 @@ npm test           # Node's built-in test runner
 npm run build
 ```
 
+## Quota rules
+
+Every upload that reaches the model costs money, and registration is open, so model calls are capped per UTC day.
+
+| Rule | Value |
+|---|---|
+| Per user | 20 extractions per UTC day (`USER_DAILY_UPLOADS`) |
+| Whole service | 100 extractions per UTC day across all users (`GLOBAL_DAILY_UPLOADS`) |
+| Over either cap | `429` with `code` `user_quota` or `global_quota` and `retryable: true`; no order, no model call |
+| What counts | Every model call: a reservation is written and **committed before** Claude is called, so a call that then times out, errors or is refused still counts |
+| What doesn't count | Uploads rejected before the model: not a PDF, too large, too many pages, password-protected, unreadable, missing or bad token, and uploads refused by the quota itself |
+| Day boundary | Midnight UTC; yesterday's reservations don't count |
+
+**Concurrency:** the check and the reservation run inside one Postgres transaction that first takes a
+transaction-level advisory lock (`pg_advisory_xact_lock`), and the commit releases it. Every reservation, from
+any worker or instance, is serialized, so simultaneous uploads can't exceed either cap.
+`tests/test_quota_concurrency.py` fires 12 uploads at once against a real Postgres: exactly 3 pass a user cap of
+3, and exactly 4 pass a global cap of 4. With the lock removed, all 12 pass both times. CI runs these tests
+against a Postgres service; locally they need `TEST_DATABASE_URL`. SQLite, used only for local runs and the
+other tests, uses an in-process lock instead.
+
+## Privacy and logging
+
+The data here is synthetic but handled as PHI.
+
+- **Application logs carry identifiers, not content:** order ID, user ID, status, page count, timings and error
+  codes (for example `order uploaded order_id=... user_id=... status=needs_review pages=4 seconds=6.7`,
+  `extraction stop_reason=end_turn seconds=3.2`, `extraction failed code=extraction_failed`). They never contain
+  patient or provider values, quotes, document text or the uploaded file name. A test uploads a fax and checks
+  that none of its values appear in the logs; another checks that an upstream error's text reaches neither the
+  logs nor the response.
+- **The web server's access log** (uvicorn, and Render's request log) records method, path, status and client
+  IP. Paths contain order IDs (random UUIDs) but no patient data; patient data never goes in a URL.
+- **PDFs are never stored.** The order keeps the file name, page count and SHA-256. The upload may be spooled to
+  a temp file during the request, which the framework deletes afterwards.
+- **The model call** is the only place document content leaves the service: the PDF goes inline to the
+  Anthropic API (the Files API is not used). Production needs a BAA with the vendor.
+- **The browser** keeps only the login token, in `sessionStorage`; nothing about patients is put in
+  `localStorage`, the URL or the console.
+- **Secrets** live only in environment variables (`backend/.env` locally, gitignored; Render's dashboard in
+  production).
+
 ## Design
 
 - **FastAPI + SQLModel**, one Docker image (slim Python, non-root user, health check). Postgres on Render,
   SQLite locally and in tests, chosen by `DATABASE_URL`.
 - **Auth:** JWT (HS256) with argon2 password hashes. Every order query filters by owner.
-- **PHI:** the data here is synthetic but handled as PHI. Logs carry IDs, status and timings only. PDFs are
-  never stored; the order keeps the file name, page count and SHA-256. The PDF goes inline to the model (the
-  Files API is not used).
+- **PHI:** see "Privacy and logging" above.
 - **Deployment:** [render.yaml](render.yaml) describes the web service and database; a push to `main` deploys.
   Secrets are Render environment variables. CI runs lint, tests and the Docker build.
 - Layout: `frontend/src/` (web app), `backend/app/` (`main`, `auth`, `orders`, `extractor`, `validation`, `models`, `db`, `config`),
@@ -196,8 +253,8 @@ npm run build
   quote. The live checks are what cover this.
 - **Synchronous extraction.** The request waits for the model (3 to 15 s here; the call times out at 60 s).
   Production: a queue and a status to poll.
-- **Quotas are best-effort.** The count-then-insert check is not atomic, so simultaneous uploads can overshoot
-  a cap by the number in flight. It is a guard on the bill, not a spend budget.
+- **Quotas count calls, not dollars.** The caps are exact under concurrency, but a long fax costs more than a
+  short one. Production: a spend budget based on token usage.
 - **Concurrent edits** to one order are serialized with a row lock on Postgres. SQLite ignores the lock, and the
   test suite runs on SQLite, so this is not covered by an automated test.
 - **Dates are read month-first** (US documents). Day-first documents are sent to review, not converted.
@@ -212,7 +269,7 @@ npm run build
 
 A BAA with the model vendor (or a self-hosted model); OCR-backed quote verification; an evaluation set of real
 fax layouts with per-field accuracy tracked on every prompt or model change; async processing; Alembic
-migrations; audit log of who viewed and changed each order; SSO and roles; rate limiting; an atomic spend
+migrations; audit log of who viewed and changed each order; SSO and roles; rate limiting on register and login; a token-based spend
 budget; encryption at rest with managed keys; infrastructure as code.
 
 ## How AI was used
