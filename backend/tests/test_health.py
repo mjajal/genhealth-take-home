@@ -4,7 +4,7 @@ from app.config import database_url
 def test_health_checks_database(client):  # A34
     r = client.get("/health")
     assert r.status_code == 200
-    assert r.json() == {"ok": True, "database": "up"}
+    assert r.json() == {"ok": True, "database": "up", "version": "dev"}
 
 
 def test_docs_served(client):  # A34

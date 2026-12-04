@@ -11,6 +11,7 @@ from app.extractor import DateOrder, Extraction, FieldReading, Role
 FIELDS = ("patient_first_name", "patient_last_name", "patient_dob", "provider_name", "provider_npi")
 NAME_FIELDS = ("patient_first_name", "patient_last_name", "provider_name")
 MAX_AGE_YEARS = 120
+MAX_NAME_LENGTH = 200
 
 MESSAGES = {
     "missing": "No value. Enter it by hand.",
@@ -57,7 +58,8 @@ def is_valid_npi(npi: str) -> bool:
 
 def is_valid_name(name: str) -> bool:
     s = name.strip()
-    return bool(s) and any(c.isalpha() for c in s) and not any(c.isdigit() for c in s)
+    return (bool(s) and len(s) <= MAX_NAME_LENGTH and any(c.isalpha() for c in s)
+            and not any(c.isdigit() for c in s))
 
 
 def age_years(dob: date, on: date | None = None) -> int:
@@ -126,7 +128,7 @@ def _digit_runs(s: str) -> list[str]:
 # Words showing that a quote is about someone or something other than what we want.
 OTHER_ROLE = re.compile(r"\brefer|\bprimary care\b|\bpcp\b|\breviewed by\b|\bcompleted by\b", re.IGNORECASE)
 ORDER_ROLE = re.compile(r"prescrib|\border|treating", re.IGNORECASE)
-OTHER_DATE = re.compile(r"visit|service|\bsign|onset|admi|discharge|delivery|order date|\bdate:|\bdos\b|\bfax|sent\b|printed",
+OTHER_DATE = re.compile(r"visit|service|\bsign|onset|admi|discharge|delivery|order date|\bdate:|\bdos\b|\bfax|\bsent\b|printed",
                         re.IGNORECASE)
 BIRTH = re.compile(r"birth|\bdob\b|\bd\.o\.b|\bborn\b", re.IGNORECASE)
 

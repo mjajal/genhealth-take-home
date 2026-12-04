@@ -47,7 +47,9 @@ def login() -> dict:
     return {"Authorization": f"Bearer {tok}"}
 
 
-check("health", c.get("/health").json().get("ok") is True)
+health = c.get("/health").json()
+check("health", health.get("ok") is True)
+print(f"      deployed version: {health.get('version')}")
 owner = login()
 t = time.monotonic()
 r = c.post("/orders/upload", headers=owner, files={"file": (pdf.name, pdf.read_bytes(), "application/pdf")})

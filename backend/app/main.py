@@ -67,4 +67,4 @@ def health(session: SessionDep):
     except Exception:
         log.exception("health: database check failed")
         return JSONResponse(status_code=503, content={"ok": False, "database": "down"})
-    return {"ok": True, "database": "up"}
+    return {"ok": True, "database": "up", "version": config.VERSION}

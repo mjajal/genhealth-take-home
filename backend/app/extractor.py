@@ -30,6 +30,14 @@ class Role(str, Enum):
     unknown = "unknown"
 
 
+class FieldName(str, Enum):
+    patient_first_name = "patient_first_name"
+    patient_last_name = "patient_last_name"
+    patient_dob = "patient_dob"
+    provider_name = "provider_name"
+    provider_npi = "provider_npi"
+
+
 class DateOrder(str, Enum):
     month_first = "month_first"
     day_first = "day_first"
@@ -56,7 +64,8 @@ class Extraction(BaseModel):
     provider_role: Role = Field(description="Role the document gives the person in provider_name.")
     npi_role: Role = Field(description="Role of the person the NPI is printed for.")
     provider_label: str | None = Field(description="The label printed next to the provider's name.")
-    conflicts: list[str] = Field(description="Names of fields for which the document shows two different values.")
+    # An enum, so the model can only name real fields (a free-text "dob" would silently match nothing).
+    conflicts: list[FieldName] = Field(description="Fields for which the document shows two different values.")
     date_order: DateOrder
 
 
@@ -131,9 +140,10 @@ class ClaudeExtractor:
         # Error messages carry the exception type only, never document text.
         except (anthropic.AuthenticationError, anthropic.PermissionDeniedError, anthropic.NotFoundError,
                 anthropic.BadRequestError) as e:
-            raise ExtractionFailed("extraction_unavailable", f"Extraction service misconfigured ({type(e).__name__})",
-                                   retryable=False) from e
-        except (anthropic.APITimeoutError, anthropic.APIConnectionError, anthropic.APIStatusError) as e:
+            raise ExtractionFailed("extraction_unavailable",
+                                   f"Extraction request rejected: service configuration or unsupported document "
+                                   f"({type(e).__name__})", retryable=False) from e
+        except anthropic.APIError as e:  # timeouts, connection errors, 429/5xx, and anything else from the SDK
             raise ExtractionFailed("extraction_failed", f"Extraction service error ({type(e).__name__})",
                                    retryable=True) from e
         except ValueError as e:  # structured output failed Pydantic validation

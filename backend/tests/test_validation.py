@@ -300,3 +300,15 @@ def test_age_120_no_warning_121_warning(pinned):
     assert issues == []
     _, _, issues = run(good(patient_dob=reading("1905-12-04", "DOB: 12/04/1905"), date_order="month_first"))
     assert codes(issues) == {"implausible_age"}
+
+
+def test_name_length_capped():  # final review
+    with pytest.raises(InvalidValue):
+        clean_manual("patient_last_name", "x" * 201)
+    assert clean_manual("patient_last_name", "x" * 200) == "x" * 200
+
+
+@pytest.mark.parametrize("quote", ["DOB (with consent on file): 03/15/1980", "Patient present, DOB 03/15/1980"])
+def test_unrelated_words_do_not_reject_a_birth_date(quote):  # final review
+    values, _, _ = run(good(patient_dob=reading("1980-03-15", quote)))
+    assert values["patient_dob"] == date(1980, 3, 15)

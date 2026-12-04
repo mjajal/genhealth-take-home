@@ -95,3 +95,16 @@ def test_error_message_has_no_document_text():  # U26
         with pytest.raises(ExtractionFailed) as e:
             extractor(outcome).extract(secret)
         assert "Marie" not in str(e.value) and "1900" not in e.value.message
+
+
+def test_any_other_sdk_error_is_handled_not_a_500():  # final review
+    err = anthropic.APIResponseValidationError(response=httpx2.Response(200, request=REQ), body=None)
+    with pytest.raises(ExtractionFailed) as e:
+        extractor(err).extract(b"%PDF-")
+    assert e.value.code == "extraction_failed" and e.value.retryable
+
+
+def test_conflicts_only_accepts_real_field_names():  # final review
+    assert good(conflicts=["patient_dob"]).conflicts == ["patient_dob"]
+    with pytest.raises(ValueError):
+        good(conflicts=["dob"])
