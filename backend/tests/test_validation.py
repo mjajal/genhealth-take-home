@@ -1,0 +1,220 @@
+"""U1–U21, U28–U31 in docs/04-test-cases.md."""
+
+from datetime import date
+
+import pytest
+
+from app.validation import (
+    FIELDS,
+    InvalidValue,
+    accept,
+    clean_manual,
+    compute_issues,
+    is_valid_npi,
+    status_for,
+)
+from tests.factories import good, reading, sample
+
+
+def codes(issues, field=None):
+    return {i["code"] for i in issues if field is None or i["field"] == field}
+
+
+def run(ex, pages=1):
+    values, record = accept(ex, pages)
+    origins = {f: "extracted" if values[f] is not None else None for f in FIELDS}
+    return values, record, compute_issues(values, origins, record)
+
+
+# U1–U3
+def test_npi_cms_example_valid():
+    assert is_valid_npi("1234567893")
+
+
+@pytest.mark.parametrize("npi", ["9182734556", "1234567890", "123456789", "12345678901", "3234567893",
+                                 "12345-6789", ""])
+def test_npi_invalid(npi):
+    assert not is_valid_npi(npi)
+
+
+# U4
+@pytest.mark.parametrize("dob,quote", [("2099-01-01", "01/01/2099"), ("1990-02-30", "02/30/1990")])
+def test_dob_future_or_not_real(dob, quote):
+    values, record, _ = run(good(patient_dob=reading(dob, quote)))
+    assert values["patient_dob"] is None
+    assert record["fields"]["patient_dob"]["outcome"] in {"invalid_date", "source_mismatch"}
+
+
+def test_manual_dob_future_rejected():
+    with pytest.raises(InvalidValue) as e:
+        clean_manual("patient_dob", "2099-01-01")
+    assert e.value.code == "invalid_date"
+
+
+# U5
+def test_implausible_age_kept_with_warning():
+    values, _, issues = run(good(patient_dob=reading("1900-12-05", "12/05/1900"), date_order="month_first"))
+    assert values["patient_dob"] == date(1900, 12, 5)
+    assert codes(issues) == {"implausible_age"}
+
+
+# U6
+@pytest.mark.parametrize("name", ["", "123", "   "])
+def test_invalid_names(name):
+    values, record, _ = run(good(patient_first_name=reading(name, f"Name {name}")))
+    assert values["patient_first_name"] is None
+    assert record["fields"]["patient_first_name"]["outcome"] in {"invalid_name", "not_found", "source_mismatch"}
+
+
+# U7, U20
+def test_good_extraction_ready():
+    values, _, issues = run(good())
+    assert all(values[f] is not None for f in FIELDS)
+    assert issues == []
+    assert status_for(values, issues) == "ready"
+
+
+# U8
+def test_missing_npi_not_found():
+    values, _, issues = run(good(provider_npi=reading(None, None, page=0)))
+    assert values["provider_npi"] is None
+    assert codes(issues, "provider_npi") == {"not_found"}
+    assert status_for(values, issues) == "needs_review"
+
+
+# U9
+def test_low_confidence_rejected_value_kept_in_record():
+    values, record, issues = run(good(patient_last_name=reading("Doe", "Patient: Jane Doe", confidence="low")))
+    assert values["patient_last_name"] is None
+    assert record["fields"]["patient_last_name"]["value_as_read"] == "Doe"
+    assert codes(issues, "patient_last_name") == {"low_confidence"}
+
+
+# U10
+@pytest.mark.parametrize("quote,page", [("", 1), ("Patient: Jane Doe", 0), ("Patient: Jane Doe", 5)])
+def test_no_source(quote, page):
+    ex = good(patient_first_name=reading("Jane", quote, page=page))
+    values, record, _ = run(ex, pages=4)
+    assert values["patient_first_name"] is None
+    assert record["fields"]["patient_first_name"]["outcome"] == "no_source"
+
+
+# U11
+def test_name_not_in_quote():
+    values, _, issues = run(good(patient_last_name=reading("Smith", "Patient: Jones")))
+    assert values["patient_last_name"] is None
+    assert codes(issues, "patient_last_name") == {"source_mismatch"}
+
+
+# U12
+def test_dob_quote_read_month_first_must_match():
+    values, record, _ = run(good(patient_dob=reading("1980-03-15", "15/03/1980")))
+    assert values["patient_dob"] is None
+    assert record["fields"]["patient_dob"]["outcome"] == "source_mismatch"
+
+
+# U13
+def test_conflicting_values():
+    values, _, issues = run(good(conflicts=["patient_dob"]))
+    assert values["patient_dob"] is None
+    assert codes(issues, "patient_dob") == {"conflicting_values"}
+
+
+# U14
+@pytest.mark.parametrize("role", ["referring", "unknown"])
+def test_provider_not_ordering(role):
+    values, _, issues = run(good(provider_role=role))
+    assert values["provider_name"] is None
+    assert codes(issues, "provider_name") == {"not_ordering_provider"}
+
+
+# U27
+@pytest.mark.parametrize("role", ["referring", "unknown"])
+def test_npi_judged_on_its_own_role(role):
+    values, record, issues = run(good(npi_role=role))
+    assert values["provider_name"] == "Alan Grant MD"
+    assert values["provider_npi"] is None
+    assert record["fields"]["provider_npi"]["value_as_read"] == "1234567893"
+    assert codes(issues, "provider_npi") == {"not_ordering_provider"}
+
+
+# U15
+def test_sample_npi_fails_check_digit():
+    values, record, issues = run(sample())
+    assert values["provider_npi"] is None
+    assert record["fields"]["provider_npi"] == {
+        "value_as_read": "9182734556", "quote": "Prescriber NPI: 9182734556", "page": 1,
+        "confidence": "high", "outcome": "invalid_npi",
+    }
+    assert codes(issues) == {"invalid_npi", "implausible_age"}
+    assert values["provider_name"] == "Arjun Raj D.P.M"
+
+
+# U16
+def test_two_digit_year_ambiguous():
+    values, _, issues = run(good(patient_dob=reading("1980-03-15", "03/15/80")))
+    assert values["patient_dob"] is None
+    assert codes(issues, "patient_dob") == {"ambiguous_date"}
+
+
+def test_day_first_document_ambiguous():
+    values, _, _ = run(good(date_order="day_first"))
+    assert values["patient_dob"] is None
+
+
+# U17
+def test_medium_confidence_kept_with_warning():
+    values, _, issues = run(good(provider_name=reading("Alan Grant MD", "Prescriber: Alan Grant MD",
+                                                       confidence="medium")))
+    assert values["provider_name"] == "Alan Grant MD"
+    assert codes(issues) == {"medium_confidence"}
+
+
+# U18
+def test_name_comparison_ignores_case_and_punctuation():
+    values, _, _ = run(good(provider_name=reading("Arjun Raj D.P.M", "Prescriber: ARJUN RAJ, D.P.M.")))
+    assert values["provider_name"] == "Arjun Raj D.P.M"
+
+
+# U19
+@pytest.mark.parametrize("quote", ["DOB: March 15, 1980", "Born 15 Mar 1980", "DOB 1980-03-15"])
+def test_dob_word_and_iso_forms(quote):
+    values, _, _ = run(good(patient_dob=reading("1980-03-15", quote)))
+    assert values["patient_dob"] == date(1980, 3, 15)
+
+
+# U28, U29
+def test_not_an_order_discards_everything():
+    values, record, issues = run(good(is_order=False))
+    assert all(v is None for v in values.values())
+    assert record == {"is_order": False}
+    assert codes(issues) == {"not_an_order"}
+    assert len(issues) == 5
+
+
+# U30
+def test_manual_values_keep_age_warning_drop_confidence_warning():
+    _, record, _ = run(good(provider_name=reading("Alan Grant MD", "Prescriber: Alan Grant MD",
+                                                  confidence="medium")))
+    values = {"patient_first_name": "Jane", "patient_last_name": "Doe", "patient_dob": date(1900, 12, 5),
+              "provider_name": "Alan Grant MD", "provider_npi": "1234567893"}
+    origins = {f: "extracted" for f in FIELDS} | {"patient_dob": "manual", "provider_name": "manual"}
+    assert codes(compute_issues(values, origins, record)) == {"implausible_age"}
+
+
+# U31
+def test_assumed_month_first_only_when_unsettled():
+    _, _, issues = run(good(patient_dob=reading("1980-04-05", "04/05/1980")))
+    assert codes(issues) == {"assumed_month_first"}
+    _, _, issues = run(good(patient_dob=reading("1980-04-05", "04/05/1980"), date_order="month_first"))
+    assert issues == []
+    _, _, issues = run(good(patient_dob=reading("1980-03-15", "03/15/1980")))
+    assert issues == []
+
+
+def test_manual_checks():
+    assert clean_manual("provider_npi", " 1234567893 ") == "1234567893"
+    assert clean_manual("patient_first_name", " Jane ") == "Jane"
+    for field, bad in [("provider_npi", "9182734556"), ("patient_last_name", "D0e"), ("patient_dob", "1990-02-30")]:
+        with pytest.raises(InvalidValue):
+            clean_manual(field, bad)
