@@ -37,5 +37,11 @@ session. A throwaway password for a local test account in a Docker database that
 
 ## Codex
 
-Codex was the independent reviewer at each gate. Its sessions are not exported here; what it produced is in
-`docs/*-feedback.md` (thirteen reviews), and `docs/reviews/decisions.md` records how each finding was handled.
+Codex independently reviewed the requirements, plan, test coverage, implementation, and deployed frontend.
+[Review GenHealth take-home workflow](codex-review-session/transcript.jsonl) contains the conversation from
+the initial handoff through the decision to accept the pending-save timing issue. Each JSON line is a
+timestamped user message, reviewer reply, or tool activity entry. Message text is preserved as recorded.
+The activity entries summarize tool use and omit raw commands, arguments, and output.
+
+The thirteen [feedback files](../docs/) contain the written reviews.
+[Review decisions](../docs/reviews/decisions.md) records how the findings were handled.
