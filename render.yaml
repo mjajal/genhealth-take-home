@@ -3,7 +3,7 @@ services:
   - type: web
     name: genhealth-orders-api
     runtime: docker
-    plan: free            # switch to starter in the dashboard to avoid the free tier's cold start
+    plan: starter         # paid instance: no sleep when idle, so no cold start for reviewers
     region: ohio
     dockerContext: .
     dockerfilePath: ./backend/Dockerfile
