@@ -16,3 +16,21 @@ Review: `docs/02-research-requirements-feedback.md` (Codex, verdict "changes nee
 | 5b | What sets the date order; leave an isolated ambiguous numeric date null | Accept in part | Month-first is now a stated fixed decision (US documents). Two-digit years, day-first documents and quote mismatches go null. **Rejected:** nulling every date where both numbers are 12 or less; that would null most US birth dates, including the sample's | A10 |
 | 6 | A11 said only invalid PDFs are rejected; oversized or password-protected PDFs are valid PDFs | Accept | Correct | New R18 (checks before the model call and before any order); A11 reworded |
 | 7 | Must rows mix company requirements with team decisions | Accept | Cheaper as one list than relabelling every row | New "Whose decision" section |
+
+## Gate B: plan (and test cases)
+
+Review: `docs/03-plan-feedback.md` (Codex, verdict "changes needed"). The test cases were not reviewed (they
+did not exist at review time); they were updated here to match. Triage at 1:31 PM.
+
+| # | Finding | Decision | Reason | Fixed in |
+|---|---|---|---|---|
+| 1 | Rejected fields lose their quote and page; PATCH clears notes and leaves the old source undefined | Accept | A correction must not erase what the fax said | Plan data model: `extraction` (written once, never changed), `field_origins`, `issues` recomputed on every write. Tests A13, U30 |
+| 2 | One provider label validates both name and NPI; an NPI for a different clinician would pass | Accept | Exactly the wrong-value case the brief warns about | Schema: `provider_role` and `npi_role`, each field judged on its own (`not_ordering_provider`). R6. Tests U14, U27 |
+| 3 | Nothing checks the document is an order; a visit summary's name and DOB would be saved | Accept | A11 promised five empty fields for a non-order | Schema: `is_order`; rule 0 in `accept()` (`not_an_order`). R6. Tests U28, U29 |
+| 4 | `medium_confidence` warning contradicts A2; PATCH could clear the age warning; null vs omitted undefined | Accept | Warnings must come from the values, not from who touched them | A2 lists both warnings; `implausible_age` is value-based; PATCH: omitted = unchanged, null = empty. Tests A36, A37, U30 |
+| 5a | Define what the cap counts; commit the reservation before the model call | Accept | One line each | Plan upload step 4: caps count model calls, row committed first |
+| 5b | Count-then-insert is not atomic; two requests can take the last slot | Defer | The overshoot is bounded by the number of uploads in flight and the cap protects a bill, not correctness. An atomic counter needs dialect-specific SQL for SQLite and Postgres; not worth the minutes today | Plan "Known limits"; README |
+| 6 | 80 s timeout + one retry does not bound the request; a bad key was marked retryable | Accept | Correct | `max_retries=0`, `LLM_TIMEOUT_S=60`; new 503 `extraction_unavailable` (not retryable) for our own configuration errors. R17. Tests U22, U23, A30 |
+| 7 | `UploadFile` spools to disk, contradicting "never touches disk"; no limit before buffering | Accept | Correct | Temp spooling accepted and documented (A4, plan security); `Content-Length` middleware (413/411) before the body is read. Test A38 |
+| 8 | Second fax was the first cut; early deploy does not prove Postgres; verify exports and history at handoff | Accept | Correct | Cut list reordered (second fax last); `/health` runs `SELECT 1`; register on the live URL once auth exists; final acceptance = both faxes, owner read-back, second user's 404. Tests M1, M2, M7, M13 |
+| – | Starter upgrade was written as definite | Accept | It is Maulik's decision (Q1) | Plan deployment section |
