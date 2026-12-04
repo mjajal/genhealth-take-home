@@ -1,6 +1,6 @@
 # Acceptance results (live)
 
-Final run: Fri Dec 4, 2026, 2:13 PM ET against **https://genhealth-orders-api.onrender.com**, deployed commit
+Final run: Fri Dec 4, 2026, 2:20 PM ET against **https://genhealth-orders-api.onrender.com**, deployed commit
 `df0250e` (reported by `/health`), Render free web service + free Postgres, real model `claude-sonnet-5-5`.
 
 Run from `backend/` with `scripts/acceptance.py <url> "<pdf>" "<expected.json>"`. Each run registers a new
