@@ -300,7 +300,7 @@ All of it was built with AI agents, the way I normally work, in gated stages:
 
 - **Claude Code** did intake, research, requirements and the plan (Claude Fable 5.2), then test cases, the
   build, the review fixes and the frontend (Claude Opus 5.5), and the final reviews (Fable 5.2).
-- **Codex** reviewed each stage independently, eleven reviews in all, and added edge-case tests of its own.
+- **Codex** reviewed each stage independently, twelve reviews in all, and added edge-case tests of its own.
   Its reviews are in `docs/*-feedback.md`, and [docs/reviews/decisions.md](docs/reviews/decisions.md) records
   how every finding was handled, including the ones I changed or deferred and why.
 - Stage documents: [requirements](docs/02-requirements.md), [research](docs/01-research.md),

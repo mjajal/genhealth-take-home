@@ -1,7 +1,7 @@
 # Acceptance results (live)
 
-Final run: Fri Dec 4, 2026, 2:59 PM ET against **https://genhealth-orders-api.onrender.com**, deployed commit
-`067bf2a` (reported by `/health`), Render free web service + free Postgres, real model `claude-sonnet-5-5`.
+Final run: Fri Dec 4, 2026, 3:13 PM ET against **https://genhealth-orders-api.onrender.com**, deployed commit
+`c7d92d8` (reported by `/health`), Render free web service + free Postgres, real model `claude-sonnet-5-5`.
 
 Run from `backend/` with `scripts/acceptance.py <url> "<pdf>" "<expected.json>"`. Each run registers a new
 user, uploads, reads the order back as the owner, checks that a second user gets 404 and no token gets 401,
@@ -15,13 +15,13 @@ then compares values, per-field issue codes and the stored observation with the 
 | NPI | null, `invalid_npi`, read as `9182734556` on page 1 | null, `not_found`; the referring doctor's valid NPI on page 1 was not used | `1679576722`, page 1 |
 | Status | `needs_review` | `needs_review` | `ready`, no issues |
 | Owner read-back, second user 404, no token 401 | PASS | PASS | PASS |
-| Upload time, end to end (client side) | 15.4 s | 3.1 s | 3.0 s |
+| Upload time, end to end (client side) | 16.9 s | 2.9 s | 2.8 s |
 | Result | **0 failures** | **0 failures** | **0 failures** |
 
-Earlier runs on the same service: sample fax 14.7 s, 6.3 s and 7.3 s (commit `02c9dd7`), 6.7 s (`df0250e`), 7.0 s (`af441a7`), 6.6 s (`c4ad16e`), 6.7 s (`2e19cca`), 14.3 s (`a9194e7`), all with 0 failures.
+Earlier runs on the same service: sample fax 14.7 s, 6.3 s and 7.3 s (commit `02c9dd7`), 6.7 s (`df0250e`), 7.0 s (`af441a7`), 6.6 s (`c4ad16e`), 6.7 s (`2e19cca`), 14.3 s (`a9194e7`), 15.4 s (`067bf2a`), all with 0 failures.
 
 Also checked on the live URL:
-- `/health` → `{"ok":true,"database":"up","version":"067bf2a"}` (proves the Postgres connection and the commit).
+- `/health` → `{"ok":true,"database":"up","version":"c7d92d8"}` (proves the Postgres connection and the commit).
 - `/docs` → 200; `GET /orders` without a token → 401.
 - The README's curl walkthrough and its PowerShell walkthrough, each run as a new user: register, token,
   upload, list all worked.
@@ -43,3 +43,7 @@ Automated suite: 226 backend tests (including the two Postgres quota concurrency
 
 Frontend (`a9194e7`, live): `/` serves the app (title "Order Intake", JS asset 200), `/docs` 200, `/orders` without a
 token 401. The full browser flow (FM1-FM6) was checked against the same image run locally in Docker.
+
+Last code deploy checked: `a94289d` (3:14 PM, a frontend-only change after `c7d92d8`): `/health` reports it, `/docs` 200,
+and the sample fax passes again (16.0 s, 0 failures). The other two faxes were not re-run on `a94289d`; the backend
+is identical to `c7d92d8`.
