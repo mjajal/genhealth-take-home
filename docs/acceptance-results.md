@@ -1,7 +1,7 @@
 # Acceptance results (live)
 
-Final run: Fri Dec 4, 2026, 2:37 PM ET against **https://genhealth-orders-api.onrender.com**, deployed commit
-`c4ad16e` (reported by `/health`), Render free web service + free Postgres, real model `claude-sonnet-5-5`.
+Final run: Fri Dec 4, 2026, 2:42 PM ET against **https://genhealth-orders-api.onrender.com**, deployed commit
+`2e19cca` (reported by `/health`), Render free web service + free Postgres, real model `claude-sonnet-5-5`.
 
 Run from `backend/` with `scripts/acceptance.py <url> "<pdf>" "<expected.json>"`. Each run registers a new
 user, uploads, reads the order back as the owner, checks that a second user gets 404 and no token gets 401,
@@ -15,13 +15,13 @@ then compares values, per-field issue codes and the stored observation with the 
 | NPI | null, `invalid_npi`, read as `9182734556` on page 1 | null, `not_found`; the referring doctor's valid NPI on page 1 was not used | `1679576722`, page 1 |
 | Status | `needs_review` | `needs_review` | `ready`, no issues |
 | Owner read-back, second user 404, no token 401 | PASS | PASS | PASS |
-| Upload time, end to end (client side) | 6.6 s | 3.1 s | 2.9 s |
+| Upload time, end to end (client side) | 6.7 s | 2.6 s | 2.8 s |
 | Result | **0 failures** | **0 failures** | **0 failures** |
 
-Earlier runs on the same service: sample fax 14.7 s, 6.3 s and 7.3 s (commit `02c9dd7`), 6.7 s (`df0250e`), 7.0 s (`af441a7`), all with 0 failures.
+Earlier runs on the same service: sample fax 14.7 s, 6.3 s and 7.3 s (commit `02c9dd7`), 6.7 s (`df0250e`), 7.0 s (`af441a7`), 6.6 s (`c4ad16e`), all with 0 failures.
 
 Also checked on the live URL:
-- `/health` → `{"ok":true,"database":"up","version":"c4ad16e"}` (proves the Postgres connection and the commit).
+- `/health` → `{"ok":true,"database":"up","version":"2e19cca"}` (proves the Postgres connection and the commit).
 - `/docs` → 200; `GET /orders` without a token → 401.
 - The README's curl walkthrough and its PowerShell walkthrough, each run as a new user: register, token,
   upload, list all worked.
@@ -39,4 +39,4 @@ answers 503 without an API key, as the README says. Tests in the clone were not 
 Covers manual checks M1, M2, M4, M5, M12, M13, M14 in `04-test-cases.md`. Still open at this point: M7
 (session export).
 
-Automated suite: 214 tests pass, ruff clean, CI green on the pushed commit.
+Automated suite: 221 tests pass, ruff clean, CI green on the pushed commit.
