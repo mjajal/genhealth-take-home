@@ -2,7 +2,7 @@
 
 **PDF arrived:** Fri Dec 4, 2026, ~1:00 PM ET (saved to `instructions/` at 1:01 PM)
 **Deadline:** **4:00 PM ET** (arrival + 3:00). Target submit by 3:50 PM.
-**Host:** Render (decided by Maulik, 1:08 PM).
+**Host:** Render (decided by Maulik, ~1:05 PM). Workspace plan stays Hobby; see Q1 for the instance type.
 
 ## Summary
 
@@ -52,7 +52,7 @@ sees an order. It must be live on a public Render URL, and the agent sessions mu
 ## Assumptions
 
 - A1 Users self-register (`POST /auth/register`) and log in for a bearer token, so reviewers can create their own accounts.
-- A2 An invalid extracted value (e.g. the sample's NPI) is saved as read, marked invalid with the reason, and the order is `needs_review`. It is never "corrected" by the system. The user can fix it with an update, which is re-checked.
+- A2 The order's five fields only ever hold values that passed the checks. A value that fails (e.g. the sample's NPI) leaves its field null; what the document said is kept in the order's review notes (field, value as read, reason, source snippet and page), and the order is `needs_review`. The system never "corrects" a value. The user fixes it with an update, which is re-checked.
 - A3 Updates through CRUD run the same checks as extraction.
 - A4 The raw PDF is not stored (less PHI at rest); the order keeps the file name, page count and a SHA-256 hash. For each field we also keep the source snippet and page it came from, so a reviewer can verify it.
 - A5 The data is synthetic but handled as PHI: no document text or patient fields in logs.
@@ -61,10 +61,14 @@ sees an order. It must be live on a public Render URL, and the agent sessions mu
 
 ## Open questions (for Maulik)
 
-- Q1 Render plan: is your account ready and signed in? Free tier sleeps when idle (first request ~1 min) and free Postgres expires after a while; Starter ($7/mo) avoids the sleep. Which one?
-- Q2 Frontend: API + Swagger only (recommended; a tiny React page only if time is left at ~3:15)?
-- Q3 Reviewer access: make the repo public at submit, or send a zip with `.git`?
-- Q4 Session export: this Claude Code session plus any Codex review sessions; exported to `agent-sessions/` at stage 8. OK?
+- Q1 Render instance type (account is on the Hobby workspace plan; Maulik is OK paying if needed). A free web
+  service sleeps after 15 min idle and takes ~1 min to wake; free Postgres expires 30 days after creation
+  (sources in `01-research.md` §5). Recommended: deploy on free first to prove the pipeline, then switch the web
+  service to Starter before submitting so reviewers never hit a cold start. Maulik to confirm.
+- Q2 Frontend: default is API + Swagger only; a tiny React page only if time is left at ~3:15. Not yet confirmed.
+- Q3 Reviewer access: make the repo public at submit, or send a zip with `.git`? Decide at stage 8.
+- Q4 Session export: default is this Claude Code session plus any Codex review sessions, exported to
+  `agent-sessions/` at stage 8. Not yet confirmed.
 
 ## Out of scope
 
