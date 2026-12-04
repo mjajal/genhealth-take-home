@@ -105,3 +105,17 @@ three related cases remain). Triage at 2:27 PM.
 All three real faxes still pass locally against the real model after these changes.
 Known limit, written down: entries are split on punctuation and spacing; a quote that runs two people's
 fields together with no separator and no parenthetical goes to review rather than being guessed.
+
+## Provider and DOB edge cases
+
+Review: `docs/05-provider-dob-edge-cases-feedback.md` (Codex added 12 tests to `test_validation.py`;
+7 passed, 5 failed). Triage at 2:36 PM.
+
+| # | Finding (failing tests) | Decision | Reason | Fixed in |
+|---|---|---|---|---|
+| 1 | "Ordering **or** referring provider" saved a name and an NPI (`unspecified-role`, `unspecified-npi-role`) | Accept | A choice of roles leaves the role undecided | `_role_kind`: only "and", "&" or a comma joins two roles as one person's; "or" and "/" make the role undecided → review. **This changes my own earlier test:** "Ordering/referring physician" was accepted as dual-role; it now goes to review (`test_slash_role_field_is_undecided`), and the dual-role test uses "&" |
+| 2 | "Guarantor DOB" accepted as the patient's DOB, and with both printed the patient's DOB was rejected (`only-guarantor-dob`, `patient-leap-day-with-guarantor`) | Accept | Real bug: the label wasn't tied to its subject | `NOT_PATIENT` words (guarantor, insured, subscriber, policyholder, spouse, parent, guardian, responsible party, emergency contact, caregiver) turn a birth label into a non-patient date; a blank "Guarantor DOB:" no longer marks the patient's DOB missing |
+| 3 | Same doctor listed as "Referring physician" and "Prescriber" was rejected (`same-physician-explicitly-prescribes`) | Accept | An explicit prescriber entry supports the name | `_ordering_role_ok`: one explicit ordering entry for this exact name or number is enough; without one, any other or undecided role still sends it to review. The NPI goes through the same function but is checked on its own quote |
+
+All 12 of Codex's new tests pass, and so do the 201 earlier ones (214 total with the slash-role test).
+All three real faxes pass locally against the real model.

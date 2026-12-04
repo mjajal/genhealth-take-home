@@ -119,6 +119,8 @@ ORDER_ROLE = re.compile(r"prescrib|\border|treating", re.IGNORECASE)
 OTHER_DATE = re.compile(r"visit|service|\bsign|onset|admi|discharge|delivery|order date|(?<!birth )\bdate:|\bdos\b"
                         r"|\bfax|\bsent\b|printed|receiv", re.IGNORECASE)
 BIRTH = re.compile(r"birth|\bdob\b|\bd\.o\.b|\bborn\b", re.IGNORECASE)
+NOT_PATIENT = re.compile(r"guarantor|insured|subscriber|policy ?holder|spouse|mother|father|parent|guardian"
+                         r"|responsible party|emergency contact|caregiver", re.IGNORECASE)
 
 # Where one entry of a quote ends: ; | newline, a wide gap, or a comma that starts a new "... physician:" field.
 ENTRY_SEP = re.compile(r"[;|\n]|\s{2,}|,\s*(?=[^,;]*?\b(?:physician|provider|prescriber|doctor|npi)\b\s*:)",
@@ -159,9 +161,11 @@ def _role_kind(text: str) -> str | None:
     kinds = {k for _, k in hits}
     if len(kinds) < 2:
         return next(iter(kinds), None)
-    gaps = (text[a.end():b.start()] for (a, _), (b, _) in pairwise(hits))
-    together = all(re.fullmatch(r"\w*\s*(?:and|or|&|/|,)?\s*", g, re.IGNORECASE) for g in gaps)
-    return "order" if together else "ambiguous"
+    gaps = [text[a.end():b.start()] for (a, _), (b, _) in pairwise(hits)]
+    # "ordering and referring" states both roles. "ordering or referring" / "ordering/referring" is a form field
+    # that leaves the role undecided, so it is not evidence of the ordering role.
+    both = all(re.fullmatch(r"\w*\s*(?:and|&|,)\s*", g, re.IGNORECASE) for g in gaps)
+    return "order" if both else "ambiguous"
 
 
 def _date_kind_before(text: str) -> str | None:
@@ -182,13 +186,17 @@ def dob_in_quote(quote: str) -> tuple[date | None, str | None, tuple | None]:
     Returns (date, problem, numeric parts)."""
     found = _dates(quote)
     for s, e in _entries(quote):
-        if BIRTH.search(quote[s:e]) and not any(s <= d["start"] < e for d in found):
+        text = quote[s:e]
+        if BIRTH.search(text) and not NOT_PATIENT.search(text) and not any(s <= d["start"] < e for d in found):
             return None, "source_mismatch", None  # the DOB field itself is blank or 'unknown'
     birth, unlabeled, other = [], [], []
     for d in found:
         par = _paren_after(quote, d["end"])
         es, _ = _entry(quote, d["start"])
-        kind = (_date_kind_before(par) if par else None) or _date_kind_before(quote[es:d["start"]])
+        label = par if par and _date_kind_before(par) else quote[es:d["start"]]
+        kind = _date_kind_before(label)
+        if kind == "birth" and NOT_PATIENT.search(label):
+            kind = "other"  # e.g. "Guarantor DOB": a birth date, but not the patient's
         {"birth": birth, "other": other, None: unlabeled}[kind].append(d)
     if birth:
         candidates = birth
@@ -240,20 +248,26 @@ def _npi_positions(npi: str, quote: str) -> list[tuple[int, int]]:
 
 
 def _ordering_role_ok(quote: str, positions: list[tuple[int, int]], label: str | None) -> bool:
-    """Each place the value appears must be tied to the ordering role within its own entry: by a parenthetical
-    right after it, else by the role words in its entry. No role words in its entry: if other entries name roles
-    we can't tell who is who (review); if the quote names no roles, the printed label next to the name decides."""
+    """The value must be tied to the ordering role within one of its own entries: by a parenthetical right after
+    it, else by the role words in its entry. One explicit ordering entry is enough (the same doctor may also be
+    listed as referring). Otherwise: another or an undecided role → review; no role words in its entry while
+    other entries name roles → review (can't tell who is who); no roles in the quote → the printed label decides."""
+    kinds = []
     for start, end in positions:
         par = _paren_after(quote, end)
         kind = _role_kind(par) if par else None
         if kind is None:
             es, ee = _entry(quote, start)
             kind = _role_kind(quote[es:ee])
-        if kind is None and _role_kind(quote) is not None:
-            return False
-        if kind is None and label and _role_kind(label) in ("other", "ambiguous"):
-            return False
+        kinds.append(kind)
+    if "order" in kinds:
+        return True  # an explicit ordering/prescriber entry for this exact name or number
+    for kind in kinds:
         if kind in ("other", "ambiguous"):
+            return False
+        if _role_kind(quote) is not None:
+            return False  # roles are named elsewhere in the quote, not for this value
+        if label and _role_kind(label) in ("other", "ambiguous"):
             return False
     return True
 

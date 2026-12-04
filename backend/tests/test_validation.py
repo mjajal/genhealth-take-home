@@ -422,7 +422,7 @@ def test_birth_date_label_variants(quote):
 
 @pytest.mark.parametrize("quote", ["Ordering and referring physician: Helen Okafor MD",
                                    "Referring and ordering physician: Helen Okafor MD",
-                                   "Ordering/referring physician: Helen Okafor MD"])
+                                   "Ordering & referring physician: Helen Okafor MD"])
 def test_one_clinician_with_both_roles(quote):
     values, _, _ = run(good(provider_name=reading("Helen Okafor MD", quote)))
     assert values["provider_name"] == "Helen Okafor MD"
@@ -433,3 +433,48 @@ def test_two_named_roles_in_one_entry_go_to_review():
     for value in ("Alan Grant MD", "Helen Okafor MD"):
         values, _, _ = run(good(provider_name=reading(value, quote)))
         assert values["provider_name"] is None
+
+
+@pytest.mark.parametrize(("field", "candidate", "quote", "supported"), [
+    pytest.param("provider_name", "Helen Okafor MD",
+                 "Ordering or referring provider: Helen Okafor MD", False, id="unspecified-role"),
+    pytest.param("provider_npi", "1234567893",
+                 "Ordering or referring provider NPI: 1234567893", False, id="unspecified-npi-role"),
+    pytest.param("provider_name", "Helen Okafor MD",
+                 "Referring physician: Helen Okafor MD; Prescriber: Helen Okafor MD",
+                 True, id="same-physician-explicitly-prescribes"),
+    pytest.param("provider_npi", "1234567893",
+                 "1245319599 (referring) | 123-456-7893 (ordering)", True, id="formatted-ordering-npi"),
+    pytest.param("provider_npi", "1245319599",
+                 "1245319599 (referring) | 123-456-7893 (ordering)", False, id="adjacent-referring-npi"),
+])
+def test_ordering_evidence_on_shared_forms(field, candidate, quote, supported):
+    ex = good(**{field: reading(candidate, quote)}, provider_label=None)
+    values, _, issues = run(ex)
+    assert values[field] == (candidate if supported else None)
+    assert status_for(values, issues) == ("ready" if supported else "needs_review")
+
+
+@pytest.mark.parametrize(("candidate", "quote", "expected"), [
+    pytest.param("1980-03-15", "Guarantor DOB: 03/15/1980", None, id="only-guarantor-dob"),
+    pytest.param("2000-02-29", "Guarantor DOB: 03/15/1980 | Patient DOB: 02/29/2000",
+                 date(2000, 2, 29), id="patient-leap-day-with-guarantor"),
+    pytest.param("1980-03-15", "Guarantor DOB: 03/15/1980 | Patient DOB: 02/29/2000",
+                 None, id="guarantor-date-with-patient"),
+    pytest.param("2000-02-29", "Patient DOB:\n02/29/2000 | Received: 06/19/2024",
+                 date(2000, 2, 29), id="wrapped-dob-leap-day"),
+    pytest.param("1900-02-29", "Patient DOB: 02/29/1900", None, id="invalid-century-leap-day"),
+    pytest.param("1980-03-15", "DOB: March 15, 1980 | Patient DOB: 1980-03-15",
+                 date(1980, 3, 15), id="equivalent-dob-formats"),
+    pytest.param("1980-03-15", "DOB: March 15, 1980 | Patient DOB: 1981-03-15",
+                 None, id="conflicting-patient-dobs"),
+])
+def test_patient_dob_evidence_on_shared_forms(candidate, quote, expected):
+    values, _, issues = run(good(patient_dob=reading(candidate, quote)))
+    assert values["patient_dob"] == expected
+    assert status_for(values, issues) == ("needs_review" if expected is None else "ready")
+
+
+def test_slash_role_field_is_undecided():  # "Ordering/Referring Provider" on a form leaves the role open
+    values, _, _ = run(good(provider_name=reading("Helen Okafor MD", "Ordering/referring physician: Helen Okafor MD")))
+    assert values["provider_name"] is None
