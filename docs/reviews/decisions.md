@@ -176,3 +176,19 @@ form issue). Triage at 3:14 PM.
 | # | Finding | Decision | Reason | Fixed in |
 |---|---|---|---|---|
 | 1 | "Confirm as read" with unsaved edits sent the old saved value, then replaced the form from the response: the old DOB was approved and the edits were lost | Accept | Real bug | The button is disabled while the form differs from the saved order, with "Save or discard your changes first."; a "Discard changes" button restores the saved values. Browser check (stubbed API): editing the flagged field, and editing another field, each disable the button, send no PATCH and keep the edit; a clean form still sends the one-field PATCH |
+
+## Synthetic order confirmation recheck
+
+Review: `docs/08-synthetic-order-confirmation-feedback.md` (Codex on live `383604d`; the unsaved-edits fix is
+confirmed). Triage at 3:32 PM.
+
+| # | Finding | Decision | Reason | Fixed in |
+|---|---|---|---|---|
+| 1 | P2: an edit typed while a save or confirm request is pending is lost when the response replaces the form | Defer (accepted limitation, as the review says) | Narrow timing window; 25 minutes before the deadline is not the time for another UI change. The fix is to disable the inputs while a request is pending | README "Trade-offs and known limits" |
+
+## Agent session export (3:32 PM)
+
+The Claude Code "Implementation" session is in `agent-sessions/`, exported with the app's own export and then
+redacted of personal details unrelated to the task (listed in `agent-sessions/README.md`). Scanned before
+committing: no API keys or login tokens. Codex sessions are not exported (Maulik's decision); their output is
+the `docs/*-feedback.md` files.

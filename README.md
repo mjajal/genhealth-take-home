@@ -284,6 +284,8 @@ The data here is synthetic but handled as PHI.
 - **No refusal fallback model.** If the model declines a document the upload answers `422`.
 - **Frontend scope:** no deep links or paging past 50 orders; the token sits in `sessionStorage` (production:
   an httpOnly cookie). Its automated tests cover the API client only; the screens were checked in the browser.
+  An edit typed while a save or confirm request is still in flight is lost when the response arrives (inputs
+  stay editable during the request); accepted for this submission.
 - **Not built:** token refresh or revocation, password reset, rate limits on register and login,
   database migrations (tables are created at startup), NPPES registry lookup of the NPI.
 
@@ -300,7 +302,7 @@ All of it was built with AI agents, the way I normally work, in gated stages:
 
 - **Claude Code** did intake, research, requirements and the plan (Claude Fable 5.2), then test cases, the
   build, the review fixes and the frontend (Claude Opus 5.5), and the final reviews (Fable 5.2).
-- **Codex** reviewed each stage independently, twelve reviews in all, and added edge-case tests of its own.
+- **Codex** reviewed each stage independently, thirteen reviews in all, and added edge-case tests of its own.
   Its reviews are in `docs/*-feedback.md`, and [docs/reviews/decisions.md](docs/reviews/decisions.md) records
   how every finding was handled, including the ones I changed or deferred and why.
 - Stage documents: [requirements](docs/02-requirements.md), [research](docs/01-research.md),

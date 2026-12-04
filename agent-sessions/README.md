@@ -38,4 +38,4 @@ session. A throwaway password for a local test account in a Docker database that
 ## Codex
 
 Codex was the independent reviewer at each gate. Its sessions are not exported here; what it produced is in
-`docs/*-feedback.md` (twelve reviews), and `docs/reviews/decisions.md` records how each finding was handled.
+`docs/*-feedback.md` (thirteen reviews), and `docs/reviews/decisions.md` records how each finding was handled.
