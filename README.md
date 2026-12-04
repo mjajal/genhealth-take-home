@@ -1,0 +1,213 @@
+# DME order intake API
+
+A REST API for a durable medical equipment supplier. Upload a faxed order PDF and it extracts the patient's
+first name, last name and date of birth, and the ordering provider's name and NPI. A value is saved only if the
+document supports it and it passes checks; anything else is left empty and flagged for a person to review.
+Each user sees only their own orders.
+
+**Live:** https://genhealth-orders-api.onrender.com · interactive docs at
+[/docs](https://genhealth-orders-api.onrender.com/docs) · [/health](https://genhealth-orders-api.onrender.com/health)
+
+Built for the GenHealth Full Stack AI Engineer take-home (`instructions/`), in one 3-hour sitting.
+
+## Try the live API in a minute
+
+**In the browser:** open [/docs](https://genhealth-orders-api.onrender.com/docs) → `POST /auth/register` with an
+email and a password (8+ characters) → click **Authorize** and enter the same email (as username) and password →
+`POST /orders/upload` with a PDF → `GET /orders`.
+
+**With curl** (macOS, Linux, Git Bash). Use your own email; each can register once.
+
+```bash
+BASE=https://genhealth-orders-api.onrender.com
+EMAIL=you@example.com PASSWORD=a-long-password
+curl -s -X POST $BASE/auth/register -H "Content-Type: application/json" \
+  -d "{\"email\":\"$EMAIL\",\"password\":\"$PASSWORD\"}"
+TOKEN=$(curl -s -X POST $BASE/auth/token -d "username=$EMAIL&password=$PASSWORD" \
+  | sed 's/.*"access_token":"\([^"]*\)".*/\1/')
+curl -s -X POST $BASE/orders/upload -H "Authorization: Bearer $TOKEN" \
+  -F "file=@instructions/DME Patient Demo Document CPAP.fax.pdf;type=application/pdf"
+curl -s $BASE/orders -H "Authorization: Bearer $TOKEN"
+```
+
+**With PowerShell** (Windows):
+
+```powershell
+$base = "https://genhealth-orders-api.onrender.com"
+$email = "you@example.com"; $password = "a-long-password"
+Invoke-RestMethod -Method Post "$base/auth/register" -ContentType "application/json" -Body (@{email=$email; password=$password} | ConvertTo-Json)
+$token = (Invoke-RestMethod -Method Post "$base/auth/token" -Body @{username=$email; password=$password}).access_token
+curl.exe -s -X POST "$base/orders/upload" -H "Authorization: Bearer $token" -F "file=@instructions/DME Patient Demo Document CPAP.fax.pdf;type=application/pdf"
+Invoke-RestMethod "$base/orders" -Headers @{Authorization="Bearer $token"}
+```
+
+An upload takes about 3 to 15 seconds. The service runs on Render; if it has been idle on a free instance, the
+first request can take about a minute while it wakes.
+
+### What you get back for the supplied sample fax
+
+```json
+{
+  "patient_first_name": "Marie", "patient_last_name": "Curie", "patient_dob": "1900-12-05",
+  "provider_name": "Arjun Raj D.P.M", "provider_npi": null,
+  "status": "needs_review",
+  "issues": [
+    {"field": "patient_dob", "code": "implausible_age", "message": "Date of birth gives an age over 120; confirm it."},
+    {"field": "provider_npi", "code": "invalid_npi", "message": "Not a valid NPI (10 digits, starts with 1 or 2, check digit). Read as '9182734556' (page 1)."}
+  ],
+  "extraction": {"fields": {"provider_npi": {"value_as_read": "9182734556", "quote": "Prescriber NPI: 9182734556", "page": 1, "confidence": "high", "outcome": "invalid_npi"}, "...": "..."}}
+}
+```
+
+The sample's NPI fails the CMS check digit, so it is not saved as the provider's NPI; what the fax says is kept
+next to the reason. The provider is the prescriber on page 1, not the referring physician on page 2.
+
+## How it decides what to save
+
+1. **Upload checks, before any model call:** PDF signature and content type, 10 MB and 50 pages at most, not
+   password-protected, readable. A daily quota per user and across all users (the endpoint spends money).
+2. **One Claude call** (`claude-sonnet-5-5`) with the whole PDF inline, so scanned, image-only pages are read
+   by vision. The reply is constrained to a schema: for each field a value, a verbatim quote, a page and a
+   confidence, plus whether the document is an order, the role of the named provider, the role the NPI belongs
+   to, conflicting fields, and what the document's dates say about day/month order.
+3. **Deterministic rules in plain code** ([validation.py](backend/app/validation.py)) decide field by field. A
+   value is rejected when: it is missing; confidence is low; there is no quote or the page is outside the
+   document; the value is not in its own quote as whole words or a whole number; the document gives two
+   values; the provider or NPI is not tied to the ordering role (a "Referring Physician" quote loses even if
+   the model says "ordering"); the date is quoted from a visit or signature date, has a two-digit year, or the
+   document's dates are day-first; the NPI fails the check digit; the date is not real or is in the future.
+4. **A rejected value is never saved in its field.** The order keeps what was read, its quote, page and the
+   reason, and gets status `needs_review`. Three warnings keep the value but still ask for review: age over
+   120, medium confidence, and a date such as `04/05/1980` when nothing in the document settles month-first.
+5. **A failed extraction is not a missing field.** Timeout, upstream error or cut-off reply → `502` (retry);
+   the model declines → `422`; our own key or model setting is wrong → `503`. No order is created.
+6. **Corrections:** `PATCH` validates the same way (an invalid value is a `422`), marks the field `manual`,
+   keeps the original observation, and recomputes the open issues. `ready` means all five fields are set and
+   nothing is open.
+
+## API
+
+| Method and path | Auth | What it does |
+|---|---|---|
+| `GET /health` | no | Liveness, database check, deployed commit |
+| `POST /auth/register` | no | `{email, password}` |
+| `POST /auth/token` | no | OAuth2 password form → bearer token (60 min) |
+| `POST /orders` | yes | Create an order by hand |
+| `GET /orders` | yes | Your orders; `status`, `limit`, `offset` |
+| `GET /orders/{id}` | yes | One order; someone else's is a `404` |
+| `PATCH /orders/{id}` | yes | Omitted field = unchanged, `null` = emptied |
+| `DELETE /orders/{id}` | yes | |
+| `POST /orders/upload` | yes | Multipart `file` (PDF) → saved order |
+
+## Run it
+
+**Docker (any OS), API + Postgres:**
+
+```bash
+cp backend/.env.example backend/.env      # put your ANTHROPIC_API_KEY in it (Windows: copy)
+docker compose up --build
+```
+
+Then open http://localhost:8000/docs. Without a key everything works except upload, which answers `503`.
+
+**Without Docker** (Python 3.11, SQLite file):
+
+macOS / Linux:
+
+```bash
+cd backend
+python3.11 -m venv .venv
+.venv/bin/pip install -r requirements-dev.txt
+cp .env.example .env                      # add ANTHROPIC_API_KEY
+.venv/bin/python -m uvicorn app.main:app --reload
+```
+
+Windows PowerShell:
+
+```powershell
+cd backend
+py -3.11 -m venv .venv
+.venv\Scripts\pip install -r requirements-dev.txt
+copy .env.example .env                    # add ANTHROPIC_API_KEY
+.venv\Scripts\python -m uvicorn app.main:app --reload
+```
+
+**Tests and lint** (no API key needed; the model is always faked):
+
+```bash
+cd backend
+.venv/bin/python -m pytest -q             # Windows: .venv\Scripts\python -m pytest -q
+.venv/bin/python -m ruff check .
+```
+
+**End-to-end check with the real model**, against any running instance (local or the live URL):
+
+```bash
+cd backend
+.venv/bin/python scripts/acceptance.py https://genhealth-orders-api.onrender.com \
+  "../instructions/DME Patient Demo Document CPAP.fax.pdf" samples/cpap-fax.expected.json
+```
+
+It registers a user, uploads, reads the order back, checks that a second user gets `404`, and compares with the
+expected file. `backend/samples/` has two more synthetic scanned faxes: one with no NPI for the ordering doctor
+and a referring doctor's NPI as a decoy, and one complete order that should come back `ready`.
+Results on the live URL: [docs/acceptance-results.md](docs/acceptance-results.md).
+
+Settings are environment variables; see [backend/.env.example](backend/.env.example).
+
+## Design
+
+- **FastAPI + SQLModel**, one Docker image (slim Python, non-root user, health check). Postgres on Render,
+  SQLite locally and in tests, chosen by `DATABASE_URL`.
+- **Auth:** JWT (HS256) with argon2 password hashes. Every order query filters by owner.
+- **PHI:** the data here is synthetic but handled as PHI. Logs carry IDs, status and timings only. PDFs are
+  never stored; the order keeps the file name, page count and SHA-256. The PDF goes inline to the model (the
+  Files API is not used).
+- **Deployment:** [render.yaml](render.yaml) describes the web service and database; a push to `main` deploys.
+  Secrets are Render environment variables. CI runs lint, tests and the Docker build.
+- Layout: `backend/app/` (`main`, `auth`, `orders`, `extractor`, `validation`, `models`, `db`, `config`),
+  `backend/tests/`, `backend/scripts/`, `backend/samples/`, `docs/`.
+
+## Trade-offs and known limits
+
+- **Checks trust the model's quote.** The code verifies that a value is in the quote the model gave, on a real
+  page, with the right role. It cannot verify that the quote is really on that page, because scanned pages have
+  no text layer. Production: run OCR and match quotes against it.
+- **First and last name can't be told apart by code.** If the model swaps them, both words are still in the
+  quote. The live checks are what cover this.
+- **Synchronous extraction.** The request waits for the model (3 to 15 s here; the call times out at 60 s).
+  Production: a queue and a status to poll.
+- **Quotas are best-effort.** The count-then-insert check is not atomic, so simultaneous uploads can overshoot
+  a cap by the number in flight. It is a guard on the bill, not a spend budget.
+- **Concurrent edits** to one order are serialized with a row lock on Postgres. SQLite ignores the lock, and the
+  test suite runs on SQLite, so this is not covered by an automated test.
+- **Dates are read month-first** (US documents). Day-first documents are sent to review, not converted.
+- **Names are stored as printed** (`DELGADO`, not `Delgado`). No normalization.
+- **No refusal fallback model.** If the model declines a document the upload answers `422`.
+- **Not built:** frontend, token refresh or revocation, password reset, rate limits on register and login,
+  database migrations (tables are created at startup), NPPES registry lookup of the NPI.
+
+## What production would need
+
+A BAA with the model vendor (or a self-hosted model); OCR-backed quote verification; an evaluation set of real
+fax layouts with per-field accuracy tracked on every prompt or model change; async processing; Alembic
+migrations; audit log of who viewed and changed each order; SSO and roles; rate limiting; an atomic spend
+budget; encryption at rest with managed keys; infrastructure as code.
+
+## How AI was used
+
+All of it was built with AI agents, the way I normally work, in gated stages:
+
+- **Claude Code** did intake, research, requirements and the plan (Claude Fable 5.2), then test cases and the
+  build (Claude Opus 5.5), then the final review (Fable 5.2).
+- **Codex** reviewed each stage independently. Its reviews are in `docs/*-feedback.md`, and
+  [docs/reviews/decisions.md](docs/reviews/decisions.md) records how every finding was handled, including the
+  ones I changed or deferred and why.
+- Stage documents: [requirements](docs/02-requirements.md), [research](docs/01-research.md),
+  [plan](docs/03-plan.md), [test cases](docs/04-test-cases.md).
+- The exported agent sessions are in `agent-sessions/`.
+- [AGENTS.md](AGENTS.md) has the commands and rules an agent needs to change this repo.
+
+**Reuse:** I started from my own FastAPI + Docker starter (Dockerfile, CI workflow, `.gitattributes`, the
+extractor interface and the fake-extractor test pattern). Everything specific to this task was written in the
+3-hour window.
