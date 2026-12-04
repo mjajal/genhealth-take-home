@@ -112,8 +112,8 @@ U27–U30, A36–A38 and M13 added.
 
 | ID | Req | Check | Expected |
 |---|---|---|---|
-| M1 | R3, R4, R9, R16 | `scripts/acceptance.py <public URL> instructions/DME Patient Demo Document CPAP.fax.pdf` | matches the table in `02-requirements.md` "Acceptance check": Marie / Curie / `1900-12-05` + warning / Arjun Raj D.P.M / NPI null + `invalid_npi` / `needs_review`; `GET` as owner returns the same; a second user gets 404 |
-| M2 | R3, R6 | same script with the second synthetic fax (different layout, one field missing), on the final deployment | missing field null with `not_found`, nothing invented. (Last item on the cut list) |
+| M1 | R3, R4, R9, R16 | from `backend/`: `python scripts/acceptance.py <URL> "../instructions/DME Patient Demo Document CPAP.fax.pdf" samples/cpap-fax.expected.json` | matches the table in `02-requirements.md` "Acceptance check": Marie / Curie / `1900-12-05` + warning / Arjun Raj D.P.M / NPI null + `invalid_npi` / `needs_review`; `GET` as owner returns the same; a second user gets 404 |
+| M2 | R3, R6 | same script: `samples/referral-fax-no-npi.pdf` with its expected file (ordering doctor on page 2, no NPI, referring NPI as decoy), on the final deployment | missing field null with `not_found`, nothing invented. (Last item on the cut list) |
 | M13 | R9 | on the first deploy: `/health` on the public URL; once auth is deployed: register and log in there | 200 with the database check passing; then a real Postgres write and read, well before the final window |
 | M3 | R6 | read each returned quote against the fax | every quote is really on that page |
 | M4 | R9, R16 | time the whole sample upload on the live URL (client side, end to end) | well under Render's request timeout; recorded in the README |
@@ -152,3 +152,10 @@ U27–U30, A36–A38 and M13 added.
 
 Every requirement has at least one test. R3, R4 and R9 depend on the real model and the live service, so
 their proof is M1 (automated tests can only show the request shape and our own rules).
+
+## Added after the Codex test review (Gate C)
+
+- M14 (R2–R5): `samples/order-fax-complete.pdf` + expected file through the live upload: all five values, NPI
+  from page 1, `ready`, no issues, same values on owner read-back.
+- New automated tests are tagged with these IDs in `test_validation.py` and `test_api.py`; see
+  `docs/reviews/decisions.md` "Gate C" for the list.

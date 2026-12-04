@@ -55,3 +55,25 @@ Review: `docs/03-plan-recheck-feedback.md` (Codex, verdict "ready to implement",
 | 2 | A non-order keeps the visit summary's name and DOB in `extraction` | Accept | Less PHI kept, simpler rule | Plan rule 0 and data model: observations discarded, only `is_order` kept. R6, U28 |
 | 3 | 60 s is the model-call timeout, not an end-to-end deadline | Accept | Correct | Plan LLM design: described as the model-call timeout; total elapsed time logged and measured on the live URL (M4) |
 | – | Quotas can be exceeded by concurrent requests | Accept (already deferred at Gate B 5b) | | Plan "Known limits" says best-effort; README will too |
+
+## Gate C: test review and implementation review
+
+Reviews: `docs/04-test-cases-feedback.md` and `docs/05-implementation-feedback.md` (Codex, both "changes
+needed", reviewed commit `af67201`). Triage at 2:07 PM.
+
+| # | Finding | Decision | Reason | Fixed in |
+|---|---|---|---|---|
+| I1 / T1 | Quote check accepts fragments: `Ann` from "Joanne", `王` from "Jones", an NPI inside an 11-digit number | Accept | Real bug: each became a `ready` order | `validation.py`: whole Unicode name tokens, complete digit runs (dashes/spaces allowed inside). Tests: 3 regressions + 4 positive controls |
+| I2 | Model's role flag overrides contrary evidence ("Referring Physician" quote; "Visit date" as DOB) | Accept | The document must win over the model's own flag | `validation.py`: a quote/label naming another role with no ordering role → `not_ordering_provider` (NPI judged on its own quote); a DOB quote naming another date type and no birth label → `source_mismatch`. Tests incl. positive cases |
+| I3 | Async upload handler blocks the event loop during the model call | Accept | Correct; health checks would stall | `upload_order` is now a plain `def` (thread pool). Test proves `/health` answers in < 3 s during a slow extraction; it fails on the old handler |
+| I4 | Concurrent PATCHes can leave values and issues inconsistent | Accept (Postgres) | Correct | PATCH loads the row with `SELECT ... FOR UPDATE`, so edits apply one after another on Postgres. **Not tested**: SQLite ignores row locks and the suite runs on SQLite. Listed in known limits |
+| I5 / T2 / T3 | Acceptance script: expected file optional, provider and per-field reason unchecked; no live case with a valid NPI | Accept | Correct | Expected file required; checks issues per field, stored observation (value, page, outcome), provider (letters only, punctuation ignored). New `order-fax-complete.pdf` expects `ready`. A wrong expected value exits 1 (checked) |
+| I6 | No README or `agent-sessions/` in the repo yet | Accept | Planned for stage 7-8 | README and session export next |
+| T4 | Expired-token test used a nonexistent user | Accept | Correct | Valid vs expired tokens for a real user, on CRUD and upload; 0 model calls, orders, reservations |
+| T5 | No API test for a non-order | Accept | | Upload with `is_order=false`: fresh GET has five nulls, `not_an_order`, extraction `{"is_order": false}`, no observed names in the response |
+| T6 | 411, wrong MIME with a valid PDF, octet-stream, exact limits, no quota for rejections | Accept | | Tests added (411 via a chunked body) |
+| T7 | Quota: yesterday, failed call uses one slot, one user's cap doesn't block another | Accept | | Tests added |
+| T8 | Upstream error text in logs or response; health 503 | Accept | | Marker test through the real `ClaudeExtractor` error path; health with a failing session → 503 |
+| T9 | A20 used the retired `field_sources`; A13 missed the quote; A14 mixed edit | Accept | | A20 checks SHA-256 of the bytes, filename, origins; A13 compares the full observation; mixed valid+invalid PATCH persists nothing |
+| T10 | NPI starting with 2; pinned today/tomorrow and age 120/121; exact reasons | Accept | | `validation.today()` is pinned in tests; exact codes asserted; `2123456784` checked by hand |
+| T11 | Tests run startup `init_db()` on the developer database | Accept | Correct | `conftest.py` forces `DATABASE_URL=sqlite://`; checked that no `orders.db` is created |

@@ -323,3 +323,189 @@ def test_new_user_has_no_orders(client, alice):
     other = make_user(client, "carol@example.com")
     client.post("/orders", headers=alice, json=VALID)
     assert client.get("/orders", headers=other).json() == []
+
+
+# ---- Codex Gate C additions (docs/04-test-cases-feedback.md) -------------------------------------------------
+
+import hashlib
+import threading
+import time
+from types import SimpleNamespace
+
+import anthropic
+import httpx2
+
+from app.db import get_session
+from app.extractor import ClaudeExtractor
+from app.models import UploadAttempt
+
+
+def attempts(session):
+    return len(session.exec(select(UploadAttempt)).all())
+
+
+def token_for(client, headers, minutes):
+    sub = jwt.decode(headers["Authorization"].split()[1], config.JWT_SECRET, algorithms=["HS256"])["sub"]
+    tok = jwt.encode({"sub": sub, "exp": utcnow() + timedelta(minutes=minutes)}, config.JWT_SECRET, algorithm="HS256")
+    return {"Authorization": f"Bearer {tok}"}
+
+
+def test_upload_auth_existing_user_valid_vs_expired(client, alice, fake, session):  # A6
+    for bad in ({}, {"Authorization": "Bearer garbage"}, token_for(client, alice, -1)):
+        assert upload(client, bad).status_code == 401
+    assert fake.calls == 0 and order_count(session) == 0 and attempts(session) == 0
+    assert upload(client, token_for(client, alice, 5)).status_code == 201
+
+
+def test_expired_token_for_existing_user_rejected_on_crud(client, alice):  # A6
+    assert client.get("/orders", headers=token_for(client, alice, -1)).status_code == 401
+    assert client.get("/orders", headers=token_for(client, alice, 5)).status_code == 200
+
+
+def test_non_order_persists_nothing_read(client, alice, fake):  # A22b, U28 through the API
+    fake.result = good(is_order=False)
+    oid = upload(client, alice).json()["id"]
+    r = client.get(f"/orders/{oid}", headers=alice)
+    o = r.json()
+    assert all(o[f] is None for f in VALID)
+    assert o["status"] == "needs_review" and codes(o) == {"not_an_order"}
+    assert o["extraction"] == {"is_order": False}
+    for observed in ("Jane", "Doe", "1980", "Alan Grant", "1234567893"):
+        assert observed not in r.text
+
+
+def chunked_multipart(data: bytes):
+    boundary = "testboundary"
+    body = (f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"o.pdf\"\r\n"
+            f"Content-Type: application/pdf\r\n\r\n").encode() + data + f"\r\n--{boundary}--\r\n".encode()
+    return iter([body]), {"Content-Type": f"multipart/form-data; boundary={boundary}"}
+
+
+def test_missing_content_length_411(client, alice, fake, session):  # A38
+    content, headers = chunked_multipart(pdf_bytes())
+    r = client.post("/orders/upload", headers=alice | headers, content=content)
+    assert r.status_code == 411 and r.json()["detail"]["code"] == "length_required"
+    assert fake.calls == 0 and attempts(session) == 0
+
+
+def test_valid_pdf_wrong_mime_415(client, alice, fake, session):  # A23
+    assert upload(client, alice, pdf_bytes(), "text/plain").status_code == 415
+    assert fake.calls == 0 and attempts(session) == 0
+
+
+def test_valid_pdf_as_octet_stream_accepted(client, alice):  # A23
+    assert upload(client, alice, pdf_bytes(), "application/octet-stream").status_code == 201
+
+
+def test_exactly_at_size_and_page_limits_accepted(client, alice, monkeypatch):  # A24, A25
+    monkeypatch.setattr(config, "MAX_UPLOAD_MB", 1)
+    monkeypatch.setattr(config, "MAX_PAGES", 3)
+    data = pdf_bytes(pages=3)
+    data += b"%" * (1024 * 1024 - len(data))  # trailing comment bytes after %%EOF; still a valid PDF
+    assert len(data) == 1024 * 1024
+    assert upload(client, alice, data).status_code == 201
+
+
+def test_rejections_reserve_no_quota(client, alice, session, monkeypatch):  # A23–A27
+    monkeypatch.setattr(config, "MAX_PAGES", 1)
+    for data in (b"not a pdf", pdf_bytes(pages=2), pdf_bytes(password="x"), b"%PDF-1.7\n\x00junk"):
+        assert upload(client, alice, data).status_code in (413, 415, 422)
+    assert attempts(session) == 0
+
+
+def test_yesterdays_uploads_do_not_count(client, alice, session, monkeypatch):  # A31
+    monkeypatch.setattr(config, "USER_DAILY_UPLOADS", 1)
+    uid = session.exec(select(User)).first().id
+    session.add(UploadAttempt(user_id=uid, created_at=utcnow() - timedelta(days=1)))
+    session.commit()
+    assert upload(client, alice).status_code == 201
+
+
+def test_failed_model_call_uses_one_reservation(client, alice, fake, session):  # A28, R15
+    fake.result = ExtractionFailed("extraction_failed", "timeout", retryable=True)
+    assert upload(client, alice).status_code == 502
+    assert attempts(session) == 1 and order_count(session) == 0
+
+
+def test_one_users_quota_does_not_block_another(client, alice, bob, monkeypatch):  # A31
+    monkeypatch.setattr(config, "USER_DAILY_UPLOADS", 1)
+    assert upload(client, alice).status_code == 201
+    assert upload(client, alice).status_code == 429
+    assert upload(client, bob).status_code == 201
+
+
+def test_upstream_error_detail_not_logged_or_returned(client, alice, caplog):  # A33, U26
+    marker = "MARKER-7f3a-should-not-leak"
+
+    class Boom:
+        def parse(self, **_):
+            raise anthropic.APIConnectionError(message=marker, request=httpx2.Request("POST", "https://x"))
+
+    app.dependency_overrides[get_extractor] = lambda: ClaudeExtractor(client=SimpleNamespace(messages=Boom()))
+    with caplog.at_level(logging.DEBUG):
+        r = upload(client, alice)
+    assert r.status_code == 502
+    assert marker not in r.text
+    assert marker not in "\n".join(rec.getMessage() for rec in caplog.records)
+
+
+def test_health_503_when_database_down(client):  # A34
+    class DeadSession:
+        def exec(self, *_):
+            raise RuntimeError("db down")
+
+    app.dependency_overrides[get_session] = lambda: DeadSession()
+    r = client.get("/health")
+    assert r.status_code == 503 and r.json() == {"ok": False, "database": "down"}
+
+
+def test_upload_record_details(client, alice):  # A20
+    data = pdf_bytes(pages=2)
+    o = upload(client, alice, data, name="fax-0412.pdf").json()
+    assert o["source_sha256"] == hashlib.sha256(data).hexdigest()
+    assert o["source_filename"] == "fax-0412.pdf" and o["source_pages"] == 2
+    assert o["field_origins"] == {f: "extracted" for f in VALID}
+    assert set(o["extraction"]["fields"]) == set(VALID)
+
+
+def test_correction_keeps_full_original_observation(client, alice, fake):  # A13
+    fake.result = sample()
+    oid = upload(client, alice).json()["id"]
+    client.patch(f"/orders/{oid}", headers=alice, json={"provider_npi": "1234567893"})
+    read = client.get(f"/orders/{oid}", headers=alice).json()["extraction"]["fields"]["provider_npi"]
+    assert read == {"value_as_read": "9182734556", "quote": "Prescriber NPI: 9182734556", "page": 1,
+                    "confidence": "high", "outcome": "invalid_npi"}
+
+
+def test_patch_valid_and_invalid_together_changes_nothing(client, alice):  # A14
+    oid = client.post("/orders", headers=alice, json=VALID).json()["id"]
+    r = client.patch(f"/orders/{oid}", headers=alice, json={"patient_last_name": "Roe", "provider_npi": "9182734556"})
+    assert r.status_code == 422
+    o = client.get(f"/orders/{oid}", headers=alice).json()
+    assert o["patient_last_name"] == "Doe" and o["provider_npi"] == "1234567893"
+
+
+def test_health_answers_during_slow_extraction(client, alice, fake):  # R16: model call must not block the server
+    started, release = threading.Event(), threading.Event()
+
+    class Slow:
+        calls = 0
+
+        def extract(self, pdf):
+            started.set()
+            release.wait(10)
+            return good()
+
+    app.dependency_overrides[get_extractor] = lambda: Slow()
+    result = {}
+    t = threading.Thread(target=lambda: result.update(r=upload(client, alice)))
+    t.start()
+    try:
+        assert started.wait(5)
+        t0 = time.monotonic()
+        assert client.get("/health").status_code == 200
+        assert time.monotonic() - t0 < 3  # served while the upload is still waiting, not after it
+    finally:
+        release.set()
+        t.join(10)
+    assert result["r"].status_code == 201

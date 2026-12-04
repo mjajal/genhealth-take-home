@@ -1,4 +1,8 @@
 import io
+import os
+
+# Tests never touch a developer database: startup init_db() runs against a throwaway in-memory engine.
+os.environ["DATABASE_URL"] = "sqlite://"
 
 import pytest
 from fastapi.testclient import TestClient

@@ -4,6 +4,7 @@ from datetime import date
 
 import pytest
 
+from app import validation
 from app.validation import (
     FIELDS,
     InvalidValue,
@@ -29,6 +30,7 @@ def run(ex, pages=1):
 # U1–U3
 def test_npi_cms_example_valid():
     assert is_valid_npi("1234567893")
+    assert is_valid_npi("2123456784")  # starts with 2; check digit verified by hand (digit sum 70)
 
 
 @pytest.mark.parametrize("npi", ["9182734556", "1234567890", "123456789", "12345678901", "3234567893",
@@ -42,7 +44,7 @@ def test_npi_invalid(npi):
 def test_dob_future_or_not_real(dob, quote):
     values, record, _ = run(good(patient_dob=reading(dob, quote)))
     assert values["patient_dob"] is None
-    assert record["fields"]["patient_dob"]["outcome"] in {"invalid_date", "source_mismatch"}
+    assert record["fields"]["patient_dob"]["outcome"] == "invalid_date"
 
 
 def test_manual_dob_future_rejected():
@@ -59,11 +61,12 @@ def test_implausible_age_kept_with_warning():
 
 
 # U6
-@pytest.mark.parametrize("name", ["", "123", "   "])
-def test_invalid_names(name):
+@pytest.mark.parametrize("name,code", [("", "not_found"), ("   ", "not_found"), ("123", "invalid_name"),
+                                       ("J0hn", "invalid_name")])
+def test_invalid_names(name, code):
     values, record, _ = run(good(patient_first_name=reading(name, f"Name {name}")))
     assert values["patient_first_name"] is None
-    assert record["fields"]["patient_first_name"]["outcome"] in {"invalid_name", "not_found", "source_mismatch"}
+    assert record["fields"]["patient_first_name"]["outcome"] == code
 
 
 # U7, U20
@@ -218,3 +221,82 @@ def test_manual_checks():
     for field, bad in [("provider_npi", "9182734556"), ("patient_last_name", "D0e"), ("patient_dob", "1990-02-30")]:
         with pytest.raises(InvalidValue):
             clean_manual(field, bad)
+
+
+# ---- Codex Gate C regressions: evidence must be the whole value, and must not contradict the field ----------
+
+@pytest.mark.parametrize("field,value,quote", [
+    ("patient_last_name", "Ann", "Patient: Joanne"),          # part of a longer name
+    ("patient_last_name", "王", "Patient: Jones"),            # non-ASCII value not in the quote
+    ("provider_npi", "1234567893", "Prescriber NPI: 12345678930"),  # part of a longer number
+])
+def test_partial_matches_rejected(field, value, quote):
+    values, record, issues = run(good(**{field: reading(value, quote)}))
+    assert values[field] is None
+    assert record["fields"][field]["outcome"] == "source_mismatch"
+    assert record["fields"][field]["value_as_read"] == value and record["fields"][field]["quote"] == quote
+    assert status_for(values, issues) == "needs_review"
+
+
+@pytest.mark.parametrize("field,value,quote,stored", [
+    ("patient_last_name", "王", "患者: 王 小明", "王"),
+    ("provider_name", "Arjun Raj D.P.M", "Prescriber: ARJUN RAJ, D.P.M.", "Arjun Raj D.P.M"),
+    ("patient_last_name", "Doe", "Name (Last, First): DOE, JANE", "Doe"),
+    ("provider_npi", "1234567893", "NPI: 123-456-7893", "1234567893"),
+])
+def test_whole_matches_accepted(field, value, quote, stored):
+    values, _, _ = run(good(**{field: reading(value, quote)}))
+    assert values[field] == stored
+
+
+def test_referring_label_overrides_model_role_flag():
+    ex = good(provider_name=reading("Alan Grant MD", "Referring Physician: Alan Grant MD"),
+              provider_label="Referring Physician")
+    values, record, _ = run(ex)
+    assert values["provider_name"] is None
+    assert record["fields"]["provider_name"]["outcome"] == "not_ordering_provider"
+
+
+def test_referring_npi_overrides_model_role_flag():
+    values, _, _ = run(good(provider_npi=reading("1234567893", "Referring NPI: 1234567893")))
+    assert values["provider_npi"] is None
+
+
+def test_same_clinician_also_prescriber_accepted():
+    ex = good(provider_name=reading("Alan Grant MD", "Referring and prescribing physician: Alan Grant MD"),
+              provider_label="Prescriber")
+    values, _, _ = run(ex)
+    assert values["provider_name"] == "Alan Grant MD"
+
+
+def test_visit_date_is_not_a_birth_date():
+    values, record, _ = run(good(patient_dob=reading("1980-03-15", "Visit date: 03/15/1980")))
+    assert values["patient_dob"] is None
+    assert record["fields"]["patient_dob"]["outcome"] == "source_mismatch"
+
+
+@pytest.mark.parametrize("quote", ["DOB: 03/15/1980", "Date of Birth: 03/15/1980", "03/15/1980"])
+def test_birth_date_quotes_accepted(quote):
+    values, _, _ = run(good(patient_dob=reading("1980-03-15", quote)))
+    assert values["patient_dob"] == date(1980, 3, 15)
+
+
+# ---- pinned "today" (U4, U5 boundaries) --------------------------------------------------------------------
+
+@pytest.fixture
+def pinned(monkeypatch):
+    monkeypatch.setattr(validation, "today", lambda: date(2026, 12, 4))
+
+
+def test_dob_today_ok_tomorrow_invalid(pinned):
+    values, _, _ = run(good(patient_dob=reading("2026-12-04", "DOB: 12/04/2026"), date_order="month_first"))
+    assert values["patient_dob"] == date(2026, 12, 4)
+    values, record, _ = run(good(patient_dob=reading("2026-12-05", "DOB: 12/05/2026"), date_order="month_first"))
+    assert values["patient_dob"] is None and record["fields"]["patient_dob"]["outcome"] == "invalid_date"
+
+
+def test_age_120_no_warning_121_warning(pinned):
+    _, _, issues = run(good(patient_dob=reading("1906-12-04", "DOB: 12/04/1906"), date_order="month_first"))
+    assert issues == []
+    _, _, issues = run(good(patient_dob=reading("1905-12-04", "DOB: 12/04/1905"), date_order="month_first"))
+    assert codes(issues) == {"implausible_age"}

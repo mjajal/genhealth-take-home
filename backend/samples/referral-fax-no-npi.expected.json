@@ -2,6 +2,9 @@
   "patient_first_name": "ROSA",
   "patient_last_name": "DELGADO",
   "patient_dob": "1957-07-04",
+  "provider_name": "Helen Okafor MD",
   "provider_npi": null,
-  "status": "needs_review"
+  "status": "needs_review",
+  "issues": {"provider_npi": "not_found"},
+  "extraction_fields": {"provider_name": {"page": 2, "outcome": "accepted"}}
 }

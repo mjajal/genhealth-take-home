@@ -49,8 +49,11 @@ def _apply(order: Order, body: OrderIn) -> None:
     order.field_origins = origins
 
 
-def _owned(session: Session, user, order_id: uuid.UUID) -> Order:
-    order = session.exec(select(Order).where(Order.id == order_id, Order.owner_id == user.id)).first()
+def _owned(session: Session, user, order_id: uuid.UUID, lock: bool = False) -> Order:
+    q = select(Order).where(Order.id == order_id, Order.owner_id == user.id)
+    # lock: row lock (SELECT ... FOR UPDATE on Postgres) so concurrent edits are applied one after the other and
+    # issues/origins are recomputed from the latest values. SQLite ignores it; SQLite is only for local runs.
+    order = session.exec(q.with_for_update() if lock else q).first()
     if not order:
         raise HTTPException(404, "Order not found")
     return order
@@ -83,7 +86,7 @@ def get_order(order_id: uuid.UUID, user: CurrentUser, session: SessionDep):
 
 @router.patch("/{order_id}", response_model=OrderOut)
 def update_order(order_id: uuid.UUID, body: OrderIn, user: CurrentUser, session: SessionDep):
-    order = _owned(session, user, order_id)
+    order = _owned(session, user, order_id, lock=True)
     _apply(order, body)
     _refresh(order)
     session.add(order)
@@ -135,11 +138,12 @@ def _reserve_quota(session: Session, user) -> None:
 
 
 @router.post("/upload", status_code=201, response_model=OrderOut)
-async def upload_order(file: Annotated[UploadFile, File(description="Order PDF (scanned fax is fine)")],
-                       user: CurrentUser, session: SessionDep,
-                       extractor: Annotated[Extractor, Depends(get_extractor)]):
+def upload_order(file: Annotated[UploadFile, File(description="Order PDF (scanned fax is fine)")],
+                 user: CurrentUser, session: SessionDep,
+                 extractor: Annotated[Extractor, Depends(get_extractor)]):
+    # A plain def: FastAPI runs it in a worker thread, so the blocking model call doesn't stall the event loop.
     started = time.monotonic()
-    data = await file.read(config.MAX_UPLOAD_MB * 1024 * 1024 + 1)
+    data = file.file.read(config.MAX_UPLOAD_MB * 1024 * 1024 + 1)
     pages = _check_pdf(data, file.content_type)
     _reserve_quota(session, user)
     extraction = extractor.extract(data)  # ExtractionFailed → error response, no order (see main.py)

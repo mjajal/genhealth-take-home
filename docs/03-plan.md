@@ -206,7 +206,9 @@ Never cut: R1–R9, R12, R16–R18, the live deploy and its acceptance check.
 
 ## Known limits (go in the README)
 
-- Synchronous extraction: a slow model call holds the request. Production: queue + status polling.
+- PATCH serializes edits with a row lock (`SELECT ... FOR UPDATE`) on Postgres; SQLite (local only) ignores it,
+  and the automated tests can't show it.
+- Synchronous extraction: a slow model call holds the request (in a worker thread, so other requests are served). Production: queue + status polling.
 - The source quote is written by the model; the check that the value appears in its own quote catches
   inconsistency, not a quote the model invented. Production: OCR text layer to verify quotes against.
 - DOB quotes are parsed in numeric, ISO and "Month D, YYYY" forms only; anything else goes to review.

@@ -60,9 +60,9 @@ def is_valid_name(name: str) -> bool:
     return bool(s) and any(c.isalpha() for c in s) and not any(c.isdigit() for c in s)
 
 
-def age_years(dob: date, today: date | None = None) -> int:
-    today = today or date.today()
-    return today.year - dob.year - ((today.month, today.day) < (dob.month, dob.day))
+def age_years(dob: date, on: date | None = None) -> int:
+    on = on or today()
+    return on.year - dob.year - ((on.month, on.day) < (dob.month, dob.day))
 
 
 def parse_iso(value: str) -> date | None:
@@ -103,8 +103,32 @@ def quote_date(quote: str) -> tuple[date | None, str | None]:
     return None, "source_mismatch"
 
 
-def _norm(s: str) -> str:
-    return re.sub(r"[^a-z0-9]", "", s.lower())
+def today() -> date:
+    return date.today()  # one place to pin "today" in tests
+
+
+def _tokens(s: str) -> list[str]:
+    """Unicode word tokens, case-folded; punctuation (commas, dots in D.P.M.) separates tokens."""
+    return re.findall(r"[^\W\d_]+", s.casefold())
+
+
+def _name_supported(value: str, quote: str) -> bool:
+    """Every whole name token must appear as a whole token in the quote ('Ann' is not in 'Joanne')."""
+    want = _tokens(value)
+    return bool(want) and set(want) <= set(_tokens(quote))
+
+
+def _digit_runs(s: str) -> list[str]:
+    """Complete numbers in the text; single spaces or dashes inside a number are allowed (123-456-7893)."""
+    return [re.sub(r"\D", "", m) for m in re.findall(r"\d(?:[ \-]?\d)*", s)]
+
+
+# Words showing that a quote is about someone or something other than what we want.
+OTHER_ROLE = re.compile(r"\brefer|\bprimary care\b|\bpcp\b|\breviewed by\b|\bcompleted by\b", re.IGNORECASE)
+ORDER_ROLE = re.compile(r"prescrib|\border|treating", re.IGNORECASE)
+OTHER_DATE = re.compile(r"visit|service|\bsign|onset|admi|discharge|delivery|order date|\bdate:|\bdos\b|\bfax|sent\b|printed",
+                        re.IGNORECASE)
+BIRTH = re.compile(r"birth|\bdob\b|\bd\.o\.b|\bborn\b", re.IGNORECASE)
 
 
 # ---- manual input (POST / PATCH) ----------------------------------------------------------------------------
@@ -119,7 +143,7 @@ def clean_manual(field: str, value):
         return value.strip()
     if field == "patient_dob":
         d = value if isinstance(value, date) else parse_iso(str(value))
-        if d is None or d > date.today():
+        if d is None or d > today():
             raise InvalidValue(field, "invalid_date")
         return d
     if field == "provider_npi":
@@ -146,11 +170,20 @@ def _check(field: str, r: FieldReading, ex: Extraction, page_count: int) -> tupl
         return "not_ordering_provider", None
     if field == "provider_npi" and ex.npi_role != Role.ordering:
         return "not_ordering_provider", None
+    if field in ("provider_name", "provider_npi"):
+        # The model's role flag must not override the document: a quote or label that names another role
+        # (e.g. "Referring Physician") and no ordering role is rejected.
+        # The label belongs to the name; an NPI is judged on its own quote.
+        evidence = f"{r.quote} {ex.provider_label or ''}" if field == "provider_name" else r.quote
+        if OTHER_ROLE.search(evidence) and not ORDER_ROLE.search(evidence):
+            return "not_ordering_provider", None
 
     if field == "patient_dob":
         value = parse_iso(r.value)
         if value is None:
             return "invalid_date", None
+        if OTHER_DATE.search(r.quote) and not BIRTH.search(r.quote):
+            return "source_mismatch", None  # the quoted date is a visit/signature/etc. date, not a birth date
         printed, problem = quote_date(r.quote)
         if problem:
             return problem, None
@@ -158,19 +191,19 @@ def _check(field: str, r: FieldReading, ex: Extraction, page_count: int) -> tupl
             return "ambiguous_date", None
         if printed != value:
             return "source_mismatch", None
-        if value > date.today():
+        if value > today():
             return "invalid_date", None
         return None, value
     if field == "provider_npi":
         npi = re.sub(r"\D", "", r.value)
-        if not npi or npi not in re.sub(r"\D", "", r.quote):
+        if not npi or npi not in _digit_runs(r.quote):  # a complete number, not part of a longer one
             return "source_mismatch", None
         return (None, npi) if is_valid_npi(npi) else ("invalid_npi", None)
     # names
-    if _norm(r.value) not in _norm(r.quote):
-        return "source_mismatch", None
     if not is_valid_name(r.value):
         return "invalid_name", None
+    if not _name_supported(r.value, r.quote):
+        return "source_mismatch", None
     return None, r.value.strip()
 
 

@@ -1,0 +1,10 @@
+{
+  "patient_first_name": "Tomas",
+  "patient_last_name": "Reyes",
+  "patient_dob": "1964-03-22",
+  "provider_name": "Priya Natarajan MD",
+  "provider_npi": "1679576722",
+  "status": "ready",
+  "issues": {},
+  "extraction_fields": {"provider_npi": {"page": 1, "outcome": "accepted"}}
+}

@@ -2,8 +2,12 @@
   "patient_first_name": "Marie",
   "patient_last_name": "Curie",
   "patient_dob": "1900-12-05",
-  "provider_name": "Arjun Raj D.P.M",
+  "provider_name": "Arjun Raj DPM",
   "provider_npi": null,
   "status": "needs_review",
-  "issue_codes": ["implausible_age", "invalid_npi"]
+  "issues": {"patient_dob": "implausible_age", "provider_npi": "invalid_npi"},
+  "extraction_fields": {
+    "provider_npi": {"value_as_read": "9182734556", "page": 1, "outcome": "invalid_npi"},
+    "provider_name": {"page": 1, "outcome": "accepted"}
+  }
 }
