@@ -26,8 +26,8 @@ sees an order. It must be live on a public Render URL, and the agent sessions mu
 | R2 | Upload endpoint: accepts a PDF and creates an Order holding patient first name, last name, DOB, ordering provider name and NPI | p1 Task 2; p2 "with a working document upload endpoint" | Must |
 | R3 | Extraction works on scanned faxes (image-only pages), multi-page and messy documents, including PDFs we have never seen | p1 Task 2: "including scanned faxes and messy, multi-page documents" | Must |
 | R4 | The ordering provider is the one who prescribes/signs the order, not a referring physician named elsewhere | p1 Task 2 "ordering provider" + the sample's two doctors | Must |
-| R5 | Extracted values are checked before saving: names non-empty; DOB a real calendar date, not in the future, stored as ISO `YYYY-MM-DD` (flag for review if age > 120); NPI 10 digits, starts with 1 or 2, valid check digit | p1 Task 3: "Checks the extracted values before saving them"; p1 Background: "a wrong value means a denied claim or a delayed patient" | Must |
-| R6 | No guessing: a field the document doesn't contain is stored as missing (null), never invented. The same applies when the document is unreadable for that field, gives two different values for it, or the date is ambiguous. Any missing or invalid field puts the order in a `needs_review` status with the reasons listed | p1 Task 3: "doesn't guess when a field is missing" | Must |
+| R5 | Extracted values are checked before saving: names non-empty; DOB a real calendar date, not in the future, stored as ISO `YYYY-MM-DD`; NPI 10 digits, starts with 1 or 2, valid check digit. A value that fails a check is not saved in its field (A2). A DOB that is valid but implausible (age > 120) is kept, with a warning, and the order goes to review | p1 Task 3: "Checks the extracted values before saving them"; p1 Background: "a wrong value means a denied claim or a delayed patient" | Must |
+| R6 | No guessing: a field the document doesn't contain is stored as missing (null), never invented. The same applies when the document is unreadable for that field, gives two different values for it, or the date can't be read with certainty (A10). A value is accepted only with support: a quote from the document that contains the value, and a page number inside the document. A provider name supported only by a "referring physician" label is not accepted. Any missing, unsupported or invalid field puts the order in a `needs_review` status with the reasons listed | p1 Task 3: "doesn't guess when a field is missing" | Must |
 | R7 | Every order and upload endpoint requires authentication (401 without valid credentials) | p1 Task 4: "Requires authentication" | Must |
 | R8 | A user sees and changes only their own orders; another user's order answers 404 | p1 Task 4: "each user can only see their own orders" | Must |
 | R9 | Deployed on a public Render URL, upload endpoint working there | p1 Task 5; p2 (highlighted): "If there is no public solution, your application will not be considered" | Must |
@@ -36,8 +36,10 @@ sees an order. It must be live on a public Render URL, and the agent sessions mu
 | R12 | Agent session(s) exported and included with the submission | p2: "If they are missing, your application will not be considered" | Must |
 | R13 | Commit as you go; history is readable | p2 | Must |
 | R14 | The repo is easy to change with an AI agent: `AGENTS.md` with commands and rules, tests that run in one command, small clear modules | p1: "Build this the way you would on a team like ours" and the 90-minute pair session "where we make a small change to your project together, using AI" | Should |
-| R15 | The public upload endpoint can't be used to run up the LLM bill: registration is open, so cap uploads per user (simple rate or daily limit) | p1 "production-ready MVP" + p1 Task 5 (public) | Should |
+| R15 | The public upload endpoint can't be used to run up the LLM bill: a daily upload quota per user and a daily cap across all users (open registration means one person can make many accounts), both checked before the model is called. Over the limit: 429 and no model call | p1 "production-ready MVP" + p1 Task 5 (public) | Should |
 | R16 | A reviewer can try the live API in about a minute: README gives the public URL and the exact steps (register, get a token, upload a PDF), and the upload answers within Render's request timeout | p1 Task 2: "we will test it with PDFs you have never seen"; p2 "working document upload endpoint" | Must |
+| R17 | A failed extraction is not the same as a missing field. When the model refuses, its reply is cut off, it times out or the API errors, no order is created and the API returns a distinct error that says whether to retry (502 retryable for timeout, API error or cut-off reply; 422 not retryable for a refusal) | p1 Task 3 "doesn't guess" + "production-ready MVP" | Must |
+| R18 | Upload checks run before the model call and before any order is created: not a PDF (type and `%PDF-` signature), over the size or page cap, password-protected or unparseable files are rejected with a 4xx | p1 "production-ready MVP"; p2 "working document upload endpoint" | Must |
 
 ## Deliverables
 
@@ -58,7 +60,7 @@ exported agent sessions (R12).
 ## Assumptions
 
 - A1 Users self-register (`POST /auth/register`) and log in for a bearer token, so reviewers can create their own accounts.
-- A2 The order's five fields only ever hold values that passed the checks. A value that fails (e.g. the sample's NPI) leaves its field null; what the document said is kept in the order's review notes (field, value as read, reason, source snippet and page), and the order is `needs_review`. The system never "corrects" a value. The user fixes it with an update, which is re-checked.
+- A2 The order's five fields only ever hold values that passed the checks. A value that fails (e.g. the sample's NPI) leaves its field null; what the document said is kept in the order's review notes (field, value as read, reason, source snippet and page), and the order is `needs_review`. The system never "corrects" a value. The user fixes it with an update, which is re-checked. Checks have two outcomes: **invalid** (field cleared, as above) and **warning** (value kept, order still `needs_review`); the only warning is a DOB with age > 120.
 - A3 Updates through CRUD run the same checks as extraction.
 - A4 The raw PDF is not stored (less PHI at rest); the order keeps the file name, page count and a SHA-256 hash. For each field we also keep the source snippet and page it came from, so a reviewer can verify it.
 - A5 The data is synthetic but handled as PHI: no document text or patient fields in logs.
@@ -68,10 +70,35 @@ exported agent sessions (R12).
   document info (A4), owner, created/updated times. The PDF doesn't define it; nothing else is added.
 - A9 An upload creates and saves an Order and returns it (the PDF says "before saving them"). Orders can also be
   created by hand through CRUD without a PDF.
-- A10 Dates are read in US order (MM/DD/YYYY), as on the sample. A date that could be read two ways with no
-  other clue (e.g. a two-digit year) is not saved; it goes to review notes.
-- A11 A PDF that isn't an order, or is blank, still produces an Order with all fields missing and `needs_review`,
-  not an error. Only files that aren't valid PDFs are rejected.
+- A10 Numeric dates are read month-first (MM/DD/YYYY). This is a fixed decision, not a per-document guess: NPIs
+  and DME orders are US documents, and the sample's other dates (e.g. `02/24/24`) confirm it. A DOB is not saved
+  (null, with a review note) when the year has two digits, when the document's own dates show day-first order,
+  or when the model's date doesn't match the date as printed in its quote.
+- A11 A PDF that passes the upload checks (R18) but is blank or isn't an order still produces an Order with all
+  fields missing and `needs_review`, not an error.
+
+## Whose decision
+
+GenHealth requires: the five tasks, public authenticated upload, owner-only access, Python, session export,
+commits, the 3-hour limit. These are ours and can change: Render; self-registration (A1); 404 for another
+user's order (R8); the age-120 warning (R5); month-first dates (A10); the size and page caps (R18); the quota
+numbers (R15); the error codes in R17; the one-minute walkthrough (R16); not storing PDFs (A4).
+
+## Acceptance check on the sample fax (manual, against the deployed URL)
+
+Automated tests use a fake extractor, so they can't show the real model reads a scan. Before submitting, upload
+`instructions/DME Patient Demo Document CPAP.fax.pdf` to the live endpoint and compare:
+
+| Field | Expected |
+|---|---|
+| Patient first / last name | `Marie` / `Curie` (page 1) |
+| DOB | `1900-12-05`, kept, with an age warning (page 1 reads `12/05/1900`) |
+| Ordering provider | `Arjun Raj D.P.M` from the prescriber block on page 1 (punctuation may differ). Not Gregory House, the referring physician on page 2 |
+| NPI | null; review notes hold `9182734556` as read, with "fails NPI check digit" |
+| Order | `needs_review`; `GET` as the owner returns the same fields and notes as the upload response; another user gets 404 |
+
+Then repeat with a second synthetic fax in a different layout with one field missing: that field is null with
+a "not found" note, and nothing is invented. Read each quote against the fax: the quotes are written by the model.
 
 ## Risks to check in the plan
 

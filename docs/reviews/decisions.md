@@ -1,3 +1,18 @@
-# Review decisions
+﻿# Review decisions
 
 One table per gate: each Codex finding, accept / reject / defer, the reason, and where it was fixed.
+
+## Gate A: research and requirements
+
+Review: `docs/02-research-requirements-feedback.md` (Codex, verdict "changes needed"). Triage at 1:18 PM.
+
+| # | Finding | Decision | Reason | Fixed in |
+|---|---|---|---|---|
+| 1 | Research said the signature and NPI are on page 3 (they are on page 1); a fake extractor can pass every test even if the real model picks the wrong doctor | Accept | Correct on both counts | `01-research.md` §1 and §7; `02-requirements.md` "Acceptance check on the sample fax" (manual check on the deployed URL, plus a second synthetic layout) |
+| 2 | Schema allows a value with no quote and page 0 | Accept | A value with no source is a guess | R6: quote must contain the value, page must be inside the document, "referring" label alone is not accepted; `01-research.md` §3 |
+| 3 | Refusal or cut-off reply was grouped with missing fields | Accept | The caller must know "document had no NPI" from "extractor failed" | New R17: no order created, 502 retryable or 422 for a refusal; `01-research.md` §3 and summary 4 |
+| 4 | IP limit in research vs per-user limit in R15; open registration allows many accounts | Accept | Only a shared cap protects the bill | R15: per-user daily quota + global daily cap, checked before the model call, 429 and zero model calls; `01-research.md` §6 and summary 9 |
+| 5a | Does a valid but implausible DOB stay populated? | Accept | Codex's suggestion: keep `1900-12-05` with a warning | R5 and A2: two outcomes, invalid (cleared) and warning (kept) |
+| 5b | What sets the date order; leave an isolated ambiguous numeric date null | Accept in part | Month-first is now a stated fixed decision (US documents). Two-digit years, day-first documents and quote mismatches go null. **Rejected:** nulling every date where both numbers are 12 or less; that would null most US birth dates, including the sample's | A10 |
+| 6 | A11 said only invalid PDFs are rejected; oversized or password-protected PDFs are valid PDFs | Accept | Correct | New R18 (checks before the model call and before any order); A11 reworded |
+| 7 | Must rows mix company requirements with team decisions | Accept | Cheaper as one list than relabelling every row | New "Whose decision" section |

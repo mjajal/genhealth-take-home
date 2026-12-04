@@ -15,7 +15,8 @@ Sources were read on 2026-12-04. Format per item: Question → Finding → Sourc
   API, **not** via the Files API.
 - **Source:** https://platform.claude.com/docs/en/build-with-claude/pdf-support
 - **What we'll do:** One `messages.parse` call per upload with the whole PDF inline as base64 (whole document
-  keeps cross-page context: patient on page 1, signature/NPI on page 3). No Files API. Enforce our own caps,
+  keeps cross-page context: on the sample all five values are on page 1, and page 2 names a different,
+  referring physician; the model needs both to tell them apart). No Files API. Enforce our own caps,
   well under Claude's: **10 MB** and **50 pages** (count with `pypdf`; reject with 413/422 beyond that).
   Per-page splitting is a documented "production next" item, not MVP.
 
@@ -56,8 +57,12 @@ Sources were read on 2026-12-04. Format per item: Question → Finding → Sourc
   Prompt: "return null if not explicitly present; never infer; the ordering provider is the one who signs/orders
   the item (SWO), not a referring or PCP name; ask for a short quote, not step-by-step reasoning" (reasoning
   requests can trigger a `reasoning_extraction` refusal). After parsing, our own Pydantic validation: DOB is a
-  real past date, NPI passes Luhn, names non-empty. Any null, low confidence, failed check, refusal or
-  `max_tokens` → order status `needs_review`; fields left null, never filled in.
+  real past date, NPI passes Luhn, names non-empty. A value is accepted only with support (Codex #2): a non-empty
+  quote that contains the value, and a page between 1 and the page count; the provider also needs the label
+  printed next to the name, and a "referring" label alone is not accepted. Any null, low confidence, missing
+  support or failed check → field null, order `needs_review`, never filled in. A refusal, `max_tokens`,
+  timeout or API error is a different outcome (Codex #3): no order is created and the API returns a distinct
+  error that says whether to retry.
 
 ## 4. Auth: each user sees only their own orders
 
@@ -103,8 +108,9 @@ Sources were read on 2026-12-04. Format per item: Question → Finding → Sourc
 - **What we'll do:** Upload checks: `.pdf` + content type `application/pdf` + first bytes `%PDF-` + 10 MB cap
   (read in chunks, stop past the cap) + pypdf opens it and page count ≤ 50. **Don't store raw PDFs** (ephemeral
   disk anyway, and less PHI at rest); store extracted fields, evidence snippets, filename hash/size, status.
-  Logs carry order/user IDs and status only, never names, DOB, NPI or document text. Rate limiting only on the
-  extraction endpoint, and only if time allows (cut-list item).
+  Logs carry order/user IDs and status only, never names, DOB, NPI or document text. Spend limit (Codex #4): no IP limiter. A per-user
+  daily upload quota and a global daily cap across all users, both counted in the database and checked before
+  the model call; over quota → 429 and no model call.
 
 ## 7. Testing
 
@@ -115,17 +121,21 @@ Sources were read on 2026-12-04. Format per item: Question → Finding → Sourc
 - **What we'll do:** Extractor behind a `get_extractor` dependency; tests inject a `FakeExtractor` returning
   canned results (complete, missing NPI, bad checksum, refusal) so no test calls Claude. In-memory SQLite per test.
   Auth tests: user B gets 404 on user A's order. Pure unit tests for `is_valid_npi` and DOB validation.
+  A fake extractor can't show the real model reads the scan (Codex #1), so there is also a manual acceptance
+  check through the deployed upload endpoint: the sample fax against the expected result in
+  `02-requirements.md`, and a second synthetic fax with a different layout and a missing field.
 
 ## Decisions summary
 
 1. Whole PDF inline as base64 in one `messages.parse` call (vision handles scans); no Files API (not HIPAA-eligible).
 2. Upload caps: 10 MB, 50 pages, `%PDF-` magic bytes, content type; raw PDFs are not stored.
 3. Per-field schema `{value|null, evidence|null, page, confidence}` (10 unions < 16 limit); no PHI in the schema.
-4. Never guess: null + `needs_review` for missing, low-confidence, invalid, refused or truncated output.
+4. Never guess: null + `needs_review` for a missing, low-confidence, unsupported or invalid value. A refused,
+   truncated or failed extraction creates no order and returns a distinct error.
 5. NPI: `^[12]\d{9}$` + Luhn with 80840 prefix (CMS); NPPES lookup is production-next, not MVP.
 6. Ordering provider = treating practitioner who orders/signs the SWO, not referring/PCP names; stated in the prompt.
 7. Auth: OAuth2 password flow + PyJWT (HS256) + pwdlib[argon2]; all queries filtered by `owner_id`; others' rows → 404.
 8. Render: `render.yaml` with Docker free web service + free Postgres via `DATABASE_URL`; bind `0.0.0.0:$PORT`;
    SQLite only for local/tests (Render's disk is ephemeral). README flags cold start and 30-day DB expiry.
-9. Logs hold IDs and statuses only; rate limiting (slowapi) is a cut-list item.
+9. Logs hold IDs and statuses only. Spend limit: per-user daily quota + global daily cap, checked before the model call.
 10. Tests: `dependency_overrides` with a fake extractor + in-memory SQLite (StaticPool); no LLM calls in tests.
