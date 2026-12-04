@@ -63,3 +63,5 @@ tr.clickable:hover { background: #f5f7fb; }
 footer { text-align: center; color: var(--muted); font-size: 0.85rem; padding: 2rem 1rem; }
 .band h2 { font-size: 1.5rem; margin-top: 0.35rem; color: #dbe6ff; }
 footer a { color: var(--primary); }
+.table-wrap { overflow-x: auto; max-width: 100%; }
+.table-wrap table { min-width: 560px; }

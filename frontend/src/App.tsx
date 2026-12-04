@@ -9,6 +9,9 @@ const LABELS: Record<Field, string> = {
   provider_npi: 'Provider NPI',
 }
 const MAX_MB = 10
+// Warnings a person resolves by confirming the value as read (the server drops them for hand-confirmed values).
+// implausible_age is not here: it stays while the date stays, whoever entered it.
+const CONFIRMABLE = new Set(['medium_confidence', 'assumed_month_first'])
 const STATUS_TEXT = { ready: 'Ready', needs_review: 'Needs review' } as const
 
 function Status({ status }: { status: Order['status'] }) {
@@ -117,7 +120,14 @@ function Orders({ onOpen }: { onOpen: (id: string) => void }) {
   const [lastFile, setLastFile] = useState<File | null>(null)
 
   useEffect(() => {
-    api.list(filter || undefined).then(setOrders, (e) => setError(msg(e)))
+    // Only the latest filter's response may update the screen; a slower, older one is ignored.
+    let current = true
+    setError('')
+    api.list(filter || undefined).then(
+      (o) => { if (current) setOrders(o) },
+      (e) => { if (current) setError(msg(e)) },
+    )
+    return () => { current = false }
   }, [filter])
 
   async function upload(file: File) {
@@ -176,7 +186,7 @@ function Orders({ onOpen }: { onOpen: (id: string) => void }) {
         {orders === null ? <p className="muted">Loading…</p> : orders.length === 0 ? (
           <p className="muted">No orders yet. Upload a faxed order PDF to start.</p>
         ) : (
-          <table>
+          <div className="table-wrap" role="region" aria-label="Orders table" tabIndex={0}><table>
             <thead><tr><th>Patient</th><th>DOB</th><th>Provider</th><th>NPI</th><th>Status</th><th>Created</th></tr></thead>
             <tbody>
               {orders.map((o) => (
@@ -191,7 +201,7 @@ function Orders({ onOpen }: { onOpen: (id: string) => void }) {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </table></div>
         )}
       </section>
     </>
@@ -227,6 +237,25 @@ function OrderDetail({ id, onBack, onOpen }: { id: string; onBack: () => void; o
     try {
       const o = isNew ? await api.create(changes) : await api.update(id, changes)
       if (isNew) { onOpen(o.id); return }
+      setOrder(o)
+      setForm(toForm(o))
+      setSaved(true)
+    } catch (err) {
+      setError({ text: msg(err), field: err instanceof ApiError ? err.field : undefined })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  // A correct value with a warning (medium confidence, unconfirmed month-first date): a person confirms it as
+  // read. Sends just that field; the server marks it entered by hand and re-checks. An age warning still stays.
+  async function confirmField(f: Field) {
+    if (!order || order[f] === null) return
+    setError(null)
+    setSaved(false)
+    setBusy(true)
+    try {
+      const o = await api.update(id, { [f]: order[f] })
       setOrder(o)
       setForm(toForm(o))
       setSaved(true)
@@ -284,6 +313,10 @@ function OrderDetail({ id, onBack, onOpen }: { id: string; onBack: () => void; o
             <div id={`${f}-notes`}>
               {error?.field === f && <p className="error" role="alert">{error.text}</p>}
               {issues.map((x) => <p className="issue" key={x.code}>! {x.message}</p>)}
+              {order?.[f] != null && issues.some((x) => CONFIRMABLE.has(x.code)) && (
+                <button type="button" className="secondary" disabled={busy} style={{ marginTop: '0.4rem' }}
+                  onClick={() => void confirmField(f)}>Confirm as read</button>
+              )}
               {read && (read.quote || read.value_as_read) && (
                 <p className="evidence">
                   {read.quote ? <q>{read.quote}</q> : <span>no quote</span>}

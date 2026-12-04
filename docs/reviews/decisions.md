@@ -154,3 +154,16 @@ Replaces the deferred Gate B finding 5b (count-then-insert could overshoot under
   of 3 and exactly 4 pass a global cap of 4. **Checked that both tests fail with the lock removed** (12 of 12
   got through). CI runs them against a Postgres service container.
 - README: "Quota rules", "Privacy and logging", and the missing-NPI reliability example.
+
+## Final frontend review
+
+Review: `docs/08-frontend-review-feedback.md` (Codex: core browser workflow works live; three UI findings).
+Triage at 3:05 PM.
+
+| # | Finding | Decision | Reason | Fixed in |
+|---|---|---|---|---|
+| 1 | A correct value with a warning (assumed month-first date, medium confidence) can't be confirmed: saving the same value sends no PATCH | Accept | Real gap: the warning asks for confirmation and there was no way to give it | "Confirm as read" button on fields with a confirmable warning; sends only that field, redraws from the server's response. Browser check (stubbed API): one PATCH `{"patient_dob": "1980-04-05"}`, origin "entered by hand", quote still shown. Server side already tested: confirming clears the warning (A39), an age warning stays (A37); no confirm button for the age warning |
+| 2 | An older, slower list response overwrites the selected filter; a previous error stays after a success | Accept | Real race | The list effect ignores superseded responses and clears the error on each request. Browser check: slow "Needs review" then fast "Ready" → Ready rows with Ready selected; the earlier error cleared |
+| 3 | At 390 px the six-column table widens the whole page | Accept | Correct | Table in a focusable, labelled scroll region. Browser check at 390 px: page width 390, the table scrolls inside |
+
+No frontend unit test was added for 1 and 2 (the frontend tests cover `api.ts` only); they were checked in the browser.
