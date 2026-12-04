@@ -27,11 +27,16 @@ Also checked on the live URL:
   upload, list all worked.
 - A deliberately wrong expected provider ("Gregory House MD") makes the script exit 1 (run locally).
 
-Quotes (M3): for all three faxes the script prints each stored quote and page; they match the documents (the
-sample's `Prescriber NPI: 9182734556` and `Arjun Raj D.P.M` on page 1; `Ordering Physician: Helen Okafor, MD`
-on page 2 of the second fax; `NPI: 1679576722` on page 1 of the third). Not every quote of every run was read.
+Quotes (M3): the script prints each stored quote and page. I read the provider and NPI quotes from the local
+runs of all three faxes against the documents and they match (sample: `Arjun Raj D.P.M` and
+`Prescriber NPI: 9182734556` on page 1; second fax: `Ordering Physician: Helen Okafor, MD` on page 2; third:
+`NPI: 1679576722` on page 1). The quotes from the live runs and the patient-field quotes were not read one by one.
+
+Fresh clone (M9, M10): cloned the GitHub repo into an empty folder (commit `7278002`, no `.env` in it),
+`docker compose up --build` → API healthy on Postgres, register, token and create-order work, and upload
+answers 503 without an API key, as the README says. Tests in the clone were not re-run (same commit as CI).
 
 Covers manual checks M1, M2, M4, M5, M12, M13, M14 in `04-test-cases.md`. Still open at this point: M7
-(session export) and M9/M10 (fresh-clone run).
+(session export).
 
 Automated suite: 154 tests pass, ruff clean, CI green on the pushed commit.
